@@ -57,6 +57,23 @@ CREATE TABLE IF NOT EXISTS documented_parts (
     page INTEGER,
     notes TEXT DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS uploaded_files (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    file_type TEXT DEFAULT '',
+    file_hash TEXT UNIQUE,
+    size_bytes INTEGER DEFAULT 0,
+    page_count INTEGER DEFAULT 0,
+    created_at TEXT DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS uploaded_file_chunks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    file_id INTEGER NOT NULL REFERENCES uploaded_files(id),
+    locator TEXT DEFAULT '',
+    page INTEGER,
+    chunk_index INTEGER DEFAULT 0,
+    text TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS pm_plans (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     manufacturer TEXT DEFAULT '',
@@ -306,8 +323,99 @@ def small_counts(db_path=None, today=None):
             "manuals": one("SELECT COUNT(*) FROM manual_documents"),
             "open_tickets": one(
                 "SELECT COUNT(*) FROM tickets WHERE status NOT IN ('Done','Closed')"),
+            "uploaded_files": one("SELECT COUNT(*) FROM uploaded_files")
+            if conn.execute("SELECT name FROM sqlite_master WHERE type='table'"
+                            " AND name='uploaded_files'").fetchone() else 0,
             "overdue_pm": one(
                 "SELECT COUNT(*) FROM pm_plans WHERE done = 0 AND due_date < ?", (today,)),
         }
+    finally:
+        conn.close()
+
+
+# --- Uploaded files for Chat with Files --------------------------------------
+def add_uploaded_file(name, file_type, sections, file_hash_value=None,
+                      size_bytes=0, db_path=None):
+    """sections: [(locator, page_or_None, text)]. Returns (file_id, duplicate).
+    Long sections are chunked; locator/page stay on every chunk for citations."""
+    conn = connect(db_path)
+    try:
+        conn.executescript(SCHEMA)  # migration-safe for older databases
+        if file_hash_value:
+            existing = conn.execute(
+                "SELECT id FROM uploaded_files WHERE file_hash = ?",
+                (file_hash_value,)).fetchone()
+            if existing:
+                return existing["id"], True
+        pages = {page for _, page, _ in sections if page}
+        cur = conn.execute(
+            "INSERT INTO uploaded_files (name, file_type, file_hash, size_bytes, page_count)"
+            " VALUES (?,?,?,?,?)",
+            (name.strip(), file_type, file_hash_value, int(size_bytes), len(pages)))
+        file_id, index = cur.lastrowid, 0
+        for locator, page, text in sections:
+            text = (text or "").strip()
+            for start in range(0, len(text), 1200):
+                conn.execute(
+                    "INSERT INTO uploaded_file_chunks"
+                    " (file_id, locator, page, chunk_index, text) VALUES (?,?,?,?,?)",
+                    (file_id, locator, page, index, text[start:start + 1200]))
+                index += 1
+        conn.commit()
+        return file_id, False
+    finally:
+        conn.close()
+
+
+def list_uploaded_files(db_path=None):
+    conn = connect(db_path)
+    try:
+        conn.executescript(SCHEMA)
+        return _rows(conn, """SELECT f.*,
+                              (SELECT COUNT(*) FROM uploaded_file_chunks c
+                               WHERE c.file_id = f.id) AS chunk_count
+                              FROM uploaded_files f ORDER BY f.id""")
+    finally:
+        conn.close()
+
+
+def chunks_for_files(file_ids, db_path=None):
+    """Chunks ONLY from the chosen uploaded files. Empty selection = no chunks,
+    so chat can never silently search files the user did not choose."""
+    ids = [int(i) for i in (file_ids or [])]
+    if not ids:
+        return []
+    conn = connect(db_path)
+    try:
+        conn.executescript(SCHEMA)
+        marks = ",".join("?" * len(ids))
+        return _rows(conn, f"""SELECT c.id, c.locator, c.page, c.chunk_index, c.text,
+                                     f.id AS file_id, f.name AS manual_name
+                              FROM uploaded_file_chunks c
+                              JOIN uploaded_files f ON f.id = c.file_id
+                              WHERE f.id IN ({marks})
+                              ORDER BY f.id, c.chunk_index""", ids)
+    finally:
+        conn.close()
+
+
+def delete_uploaded_file(file_id, db_path=None):
+    conn = connect(db_path)
+    try:
+        conn.executescript(SCHEMA)
+        conn.execute("DELETE FROM uploaded_file_chunks WHERE file_id = ?", (file_id,))
+        conn.execute("DELETE FROM uploaded_files WHERE id = ?", (file_id,))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def clear_uploaded_files(db_path=None):
+    conn = connect(db_path)
+    try:
+        conn.executescript(SCHEMA)
+        conn.execute("DELETE FROM uploaded_file_chunks")
+        conn.execute("DELETE FROM uploaded_files")
+        conn.commit()
     finally:
         conn.close()

@@ -50,6 +50,12 @@ needs it. If a feature cannot be traced to the problem, it is not here
 Supporting modules (not the centre): documented **Parts**, staff-set
 **Maintenance** plans, **Settings** (Groq key, demo data, help).
 
+**Added at Noah's request — 💬 Chat with Files:** a separate document-Q&A
+flow over files the user uploads and chooses (PDF/TXT/MD/CSV/DOCX). It does
+not replace Ask Manual's exact-model safety scope; it reuses the same
+evidence-first gates (chosen-files-only retrieval, citations, no evidence =
+no AI call, consent + BYOK). See *Chat-with-Files data flow* below.
+
 ## Diagram
 
 ```mermaid
@@ -94,20 +100,24 @@ domain/
   rules.py                          Safety gates + the four problem topics
 application/
   use_cases.py                      One function per workflow step (see below)
+  file_chat.py                      Upload -> choose files -> chat via prompts
   demo.py                           Fictional demo data (incl. look-alike model)
 infrastructure/
   sqlite_repository.py              SQLite tables mirroring the workflow
   pdf_extraction.py                 PDF -> [(page, text)], scanned-PDF rejection
+  file_extraction.py                PDF/TXT/MD/CSV/DOCX -> cited sections
   retrieval_index.py                BM25-style evidence search over page chunks
   groq_adapter.py                   BYOK Groq: load models, summarise evidence
 ui/
   shell.py                          Login (admin) + sidebar navigation
   pages.py                          Start, Devices, Manuals, Ask Manual,
-                                    Tickets, Parts, Maintenance, Settings
+                                    Chat with Files, Tickets, Parts,
+                                    Maintenance, Settings
   components.py                     Page header, device picker, Groq panel
   styles.py                         Responsive CSS (mobile single-column,
                                     big tap targets; PC sidebar + wide layout)
 tests/test_problem_workflow.py      Domain/workflow tests (12)
+tests/test_file_chat.py             Chat-with-Files tests (9)
 ```
 
 Use-cases (`application/use_cases.py`): `identify_device`, `known_devices`,
@@ -128,6 +138,8 @@ they contain no SQL, retrieval, or safety logic.
 | Ticket | `tickets` | title, manufacturer, model, serial, description, source_refs, status | Prepared from captured sources in the same flow |
 | Documented part | `documented_parts` | part_name, part_number, manufacturer, model, manual_name, page, notes | A reference that must point at manual + page |
 | PM plan | `pm_plans` | task, due_date (staff-set), device fields, responsible, done | Records staff decisions; never computes intervals |
+| Uploaded chat file | `uploaded_files` | name, file_type, file_hash (unique), size_bytes, page_count, created_at | A file the user chose to chat with; hash blocks duplicates |
+| Uploaded file chunk | `uploaded_file_chunks` | file_id, locator, page, chunk_index, text | Searchable text; locator/page preserved for `[filename, p. N]` / section / line citations |
 
 ## Ask-Manual data flow (step by step)
 
@@ -152,6 +164,30 @@ they contain no SQL, retrieval, or safety logic.
    `prepare_ticket_draft` carries title, device, answer/excerpts and
    `source_refs` into the Tickets form for review before saving.
 
+## Chat-with-Files data flow (💬, added feature)
+
+1. **Step 1 — Upload.** Multi-file upload (PDF/TXT/MD/CSV/DOCX, 25 MB each).
+   `file_extraction` validates type/size, extracts text with locators
+   (PDF page numbers; headings/sections or line ranges for text; CSV rows;
+   DOCX paragraphs/sections via stdlib zip+XML), chunks it into
+   `uploaded_file_chunks`. Duplicate hash, unsupported type, and
+   scanned/no-text files are rejected with plain messages.
+2. **Step 2 — Choose files.** All uploaded files ticked by default; retrieval
+   SQL only ever loads chunks for ticked file ids
+   (`chunks_for_files`). Unchosen files cannot leak into an answer (tested).
+   Files can be deleted (chunks removed) or cleared.
+3. **Step 3 — Chat through prompts.** Chat history lives in the session;
+   recent user prompts are added to the retrieval query so follow-ups
+   ("How do I check it?") still find evidence, and recent turns are passed
+   to Groq as context. Summary prompts use broad retrieval (excerpts spread
+   across the chosen files; plain limit: not every word of a very long file).
+   Same gates as Ask Manual: no chosen files → plain message; weak/no
+   evidence → "I could not find that in your uploaded files", Groq not
+   called; evidence + no key/consent → verbatim excerpts; evidence + key +
+   consent → Groq answers only from excerpts, citations mandatory, source
+   expanders shown. Page warns: no patient-identifiable/confidential files;
+   document Q&A is not clinical advice or repair authorization.
+
 ## Safety gates (first-class, enforced below the UI)
 
 1. **No exact model = no answer** — `require_exact_device` in the use-case;
@@ -174,7 +210,7 @@ they contain no SQL, retrieval, or safety logic.
 ## Deployment
 
 ```text
-GitHub repo (biomed-equipment-copilot-new, public, empty first)
+GitHub repo (tajamal45/biomed-equipment-copilot1, public)
         │  push this folder
         ▼
 Streamlit Community Cloud ── main file: app.py
@@ -223,9 +259,10 @@ This architecture intentionally does **not** carry over:
   and the Gemini provider option.
 - Equipment-registry-as-asset-management framing — here a "device" is only
   an identity that scopes manual search.
-- Generic "Ask AI" chat framing — renamed **Ask Manual**, because the
-  manual (not the chatbot) is the source of truth; AI only summarises
-  retrieved evidence.
+- Generic "Ask AI" chat framing for manuals — renamed **Ask Manual**,
+  because the manual (not the chatbot) is the source of truth; AI only
+  summarises retrieved evidence. (💬 Chat with Files, added later at Noah's
+  request, is a separate chosen-files document Q&A with the same gates.)
 - Heavier stack choices (SQLAlchemy, optional embeddings) — stdlib
   `sqlite3` + keyword retrieval keeps the prototype deployable and auditable.
 

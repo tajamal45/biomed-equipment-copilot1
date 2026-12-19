@@ -34,9 +34,12 @@ class SourceReference:
     manufacturer: str = ""
     model: str = ""
     score: float = 0.0
+    locator: str = ""  # e.g. "section: Safety" / "lines 10-20" for non-PDF files
 
     @property
     def citation(self):
+        if self.locator:
+            return f"[{self.manual_name}, {self.locator}]"
         return f"[{self.manual_name}, p. {self.page}]"
 
     def to_dict(self):
@@ -44,7 +47,7 @@ class SourceReference:
             "manual_name": self.manual_name, "page": self.page,
             "text": self.excerpt, "manufacturer": self.manufacturer,
             "model": self.model, "score": self.score,
-            "citation": self.citation,
+            "citation": self.citation, "locator": self.locator,
         }
 
 
@@ -59,6 +62,22 @@ class Answer:
     device: object = None            # DeviceIdentity or None
     question: str = ""
     sources: list = field(default_factory=list)   # list[SourceReference]
+    ai_text: str = ""
+    note: str = ""
+
+    @property
+    def citations(self):
+        return ", ".join(s.citation for s in self.sources)
+
+
+@dataclass
+class ChatAnswer:
+    """Result of chatting with uploaded files. Same safety idea as Answer:
+    status: no_files | not_found | evidence_only | answered.
+    Only `answered` contains AI text, and only alongside its sources."""
+    status: str
+    question: str = ""
+    sources: list = field(default_factory=list)  # list[SourceReference]
     ai_text: str = ""
     note: str = ""
 

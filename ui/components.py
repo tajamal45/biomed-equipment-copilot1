@@ -12,7 +12,8 @@ from domain.models import DeviceIdentity
 from infrastructure import groq_adapter
 
 PAGES = ["🏠 Start", "🩺 Devices", "📚 Manuals", "🔎 Ask Manual",
-         "🎫 Tickets", "🔩 Parts", "🗓️ Maintenance", "⚙️ Settings"]
+         "💬 Chat with Files", "🎫 Tickets", "🔩 Parts",
+         "🗓️ Maintenance", "⚙️ Settings"]
 
 SAFETY_SHORT = ("⚠️ This app only helps you find information in uploaded "
                 "manufacturer manuals. Always check the cited manual page "

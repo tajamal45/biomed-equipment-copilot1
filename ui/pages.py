@@ -10,10 +10,10 @@ from datetime import date
 
 import streamlit as st
 
-from application import use_cases
+from application import file_chat, use_cases
 from application.demo import load_demo
 from domain.rules import TOPICS
-from infrastructure import pdf_extraction
+from infrastructure import file_extraction, pdf_extraction
 from infrastructure import sqlite_repository as repo
 from ui.components import (SAFETY, SAFETY_SHORT, bottom_nav, device_picker, go,
                            groq_key, groq_panel, page_header)
@@ -51,6 +51,11 @@ def page_start():
     if st.button("🔎 Ask the manual a question", key="start_ask",
                  type="primary", use_container_width=True):
         go("🔎 Ask Manual")
+    if st.button("💬 Chat with your uploaded files", key="start_chat_files",
+                 use_container_width=True):
+        go("💬 Chat with Files")
+    st.caption("Upload PDF, TXT, MD, CSV or DOCX files and ask questions "
+               "about them in a chat, with source citations.")
     if device:
         st.caption(f"Searching will use **only** manuals for "
                    f"**{device.manufacturer} {device.model}**.")
@@ -73,6 +78,7 @@ def page_start():
     # Counts are secondary: one quiet line, not a KPI dashboard.
     c = repo.small_counts()
     st.caption(f"{c['devices']} device(s) · {c['manuals']} manual(s) · "
+               f"{c.get('uploaded_files', 0)} chat file(s) · "
                f"{c['open_tickets']} open ticket(s) · "
                f"{c['overdue_pm']} overdue maintenance")
     if c["devices"] == 0 and c["manuals"] == 0:
@@ -243,6 +249,164 @@ def page_ask_manual():
         st.divider()
         _render_answer(st.session_state["ask_answer"])
     bottom_nav("ask")
+
+
+
+# ----------------------------------------------------------- Chat with Files
+def _render_chat_answer(entry):
+    if entry.get("ai_text"):
+        st.markdown(entry["ai_text"])
+    elif entry.get("note"):
+        st.markdown(entry["note"])
+    for source in entry.get("sources", []):
+        with st.expander(f"📖 {source['citation']}"):
+            st.text(source["text"])  # verbatim, not rendered as markdown
+
+
+def _send_chat_prompt(prompt, selected_ids, consent):
+    history = st.session_state.get("file_chat_history", [])
+    history.append({"role": "user", "content": prompt})
+    try:
+        with st.spinner("Searching your chosen files…"):
+            answer = file_chat.chat_with_files(
+                prompt, selected_ids, history=history[:-1],
+                groq_key=groq_key(),
+                groq_model=st.session_state.get("groq_model", ""),
+                consent_to_send=consent)
+    except ValueError as exc:
+        st.error(str(exc))
+        history.pop()
+        return
+    except Exception as exc:  # Groq problem: fall back to exact excerpts
+        st.error(f"Groq did not answer ({type(exc).__name__}). Check your "
+                 "key/model, or untick the Groq box and use the excerpts.")
+        try:
+            answer = file_chat.chat_with_files(
+                prompt, selected_ids, history=history[:-1])
+        except Exception:
+            history.pop()
+            return
+    history.append({
+        "role": "assistant", "content": answer.ai_text or answer.note,
+        "ai_text": answer.ai_text, "note": answer.note,
+        "sources": [s.to_dict() for s in answer.sources],
+    })
+    st.session_state["file_chat_history"] = history
+
+
+def page_chat_files():
+    page_header("💬 Chat with Files",
+                "Upload files, then ask questions about them in a chat.")
+    st.warning("⚠️ Do not upload patient-identifiable or confidential files. "
+               "Answers come only from your chosen files, with citations. "
+               "This is document Q&A — not clinical advice and not a "
+               "repair authorization.")
+
+    st.markdown('<p class="step-label">Step 1 — Upload your files</p>',
+                unsafe_allow_html=True)
+    st.write("Supported: **PDF, TXT, MD, CSV, DOCX** · up to **25 MB** per file. "
+             "You can upload many files at once.")
+    uploaded = st.file_uploader(
+        "Choose files", type=file_extraction.SUPPORTED_TYPES,
+        accept_multiple_files=True, key="chat_file_uploader")
+    if st.button("⬆️ Upload and read files", type="primary",
+                 use_container_width=True, key="chat_upload_btn"):
+        if not uploaded:
+            st.error("Choose at least one file first.")
+        for item in uploaded or []:
+            try:
+                _, duplicate, chunks = file_chat.upload_chat_file(
+                    item.getvalue(), item.name)
+                if duplicate:
+                    st.warning(f"'{item.name}' was already uploaded. "
+                               "Nothing new was saved.")
+                else:
+                    st.success(f"Saved '{item.name}' ({chunks} searchable parts).")
+            except (file_extraction.UnsupportedFile,
+                    file_extraction.NoReadableText, ValueError) as exc:
+                st.error(str(exc))
+            except Exception as exc:
+                st.error(f"Could not read '{item.name}'. ({type(exc).__name__})")
+        st.rerun()
+
+    files = file_chat.list_chat_files()
+    st.markdown('<p class="step-label">Step 2 — Choose which files to chat with</p>',
+                unsafe_allow_html=True)
+    if not files:
+        st.info("No files uploaded yet. Upload a file in Step 1, then ask "
+                "about it in Step 3.")
+        bottom_nav("chat_files_empty")
+        return
+    selected_ids = []
+    for f in files:
+        with st.container(border=True):
+            picked = st.checkbox(
+                f"Use 📄 {f['name']}", value=True, key=f"chat_use_{f['id']}")
+            pages = f" · {f['page_count']} page(s)" if f["page_count"] else ""
+            st.caption(f"{f['file_type'].upper()}{pages} · "
+                       f"{f['chunk_count']} searchable part(s) · "
+                       f"uploaded {str(f['created_at'])[:10]}")
+            if st.button(f"🗑️ Delete {f['name']}", key=f"chat_del_{f['id']}",
+                         use_container_width=True):
+                file_chat.delete_chat_file(f["id"])
+                st.rerun()
+        if picked:
+            selected_ids.append(f["id"])
+    if st.button("🗑️ Delete all uploaded files", key="chat_clear_files",
+                 use_container_width=True):
+        file_chat.clear_chat_files()
+        st.session_state["file_chat_history"] = []
+        st.rerun()
+    if not selected_ids:
+        st.warning("Tick at least one file in Step 2, or the chat has "
+                   "nothing to search.")
+
+    st.markdown('<p class="step-label">Step 3 — Ask in the chat</p>',
+                unsafe_allow_html=True)
+    key_set = bool(groq_key())
+    with st.expander("✅ Groq key added — tap to change" if key_set else
+                     "🔑 Add your free Groq key (optional)",
+                     expanded=not key_set):
+        st.write("**No key? No problem.** The chat still searches your files "
+                 "and shows the exact excerpts. Add a free Groq key only if "
+                 "you want an AI-written answer from those excerpts.")
+        groq_panel("chat")
+    consent = st.checkbox(
+        "Send the matching file excerpts to Groq for an AI answer "
+        "(optional — without this you still see the excerpts).",
+        key="chat_consent")
+
+    examples = ["Summarize this file", "What are the key points?",
+                "Find fault codes mentioned"]
+    cols = st.columns(3)
+    pending = None
+    for i, example in enumerate(examples):
+        with cols[i % 3]:
+            if st.button(example, key=f"chat_example_{i}",
+                         use_container_width=True):
+                pending = example
+
+    history = st.session_state.setdefault("file_chat_history", [])
+    for entry in history:
+        with st.chat_message(entry["role"]):
+            if entry["role"] == "user":
+                st.markdown(entry["content"])
+            else:
+                _render_chat_answer(entry)
+    if history and st.button("🧹 Clear chat", key="chat_clear_chat",
+                             use_container_width=True):
+        st.session_state["file_chat_history"] = []
+        st.rerun()
+
+    prompt = st.chat_input("Ask about your files… e.g. What does E42 mean?")
+    prompt = pending or prompt
+    if prompt:
+        if not selected_ids:
+            st.error("Tick at least one file in Step 2 first.")
+        else:
+            _send_chat_prompt(prompt, selected_ids, consent)
+            st.rerun()
+    bottom_nav("chat_files")
 
 
 # -------------------------------------------------------------------- Tickets
@@ -428,6 +592,9 @@ def page_settings():
         "(first time only).\n"
         "3. **🔎 Ask Manual** — ask your question, check the cited page "
         "yourself, then tap **Make a ticket** — the sources go with it.\n"
+        "💬 **Chat with Files** — upload PDF/TXT/MD/CSV/DOCX files, choose "
+        "which ones, then ask questions in the chat. Answers cite the file "
+        "and page/section.\n"
         "4. Add your free Groq key (from [console.groq.com](https://console.groq.com)) "
         "only if you want an AI-written summary. It works without a key.\n\n"
         "**Login:** username is `admin`. The password is set by the person who "
@@ -445,6 +612,7 @@ PAGE_FUNCS = {
     "🩺 Devices": page_devices,
     "📚 Manuals": page_manuals,
     "🔎 Ask Manual": page_ask_manual,
+    "💬 Chat with Files": page_chat_files,
     "🎫 Tickets": page_tickets,
     "🔩 Parts": page_parts,
     "🗓️ Maintenance": page_maintenance,

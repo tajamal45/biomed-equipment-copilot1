@@ -54,3 +54,36 @@ def summarise_evidence(api_key, model, device, question, evidence_text):
         temperature=0.1,
     )
     return completion.choices[0].message.content
+
+
+FILE_CHAT_SYSTEM_PROMPT = """You are BioMed Equipment Copilot, helping trained hospital
+biomedical engineering personnel understand files they uploaded.
+
+Rules you must follow:
+- Answer ONLY from the file excerpts provided. They are your only source.
+- Cite every factual statement with its citation exactly as given,
+  e.g. [report.pdf, p. 3] or [notes.txt, section: Safety].
+- If the excerpts do not answer the prompt, say clearly that you could not
+  find it in the uploaded files. Never invent facts, procedures, fault
+  codes, part numbers, or intervals.
+- Use the conversation only to understand follow-up prompts; facts must
+  still come from the excerpts.
+- This is document question-answering, not clinical advice and not a repair
+  authorization. Keep the answer short, plain, and structured."""
+
+
+def answer_from_files(api_key, model, question, evidence_text, history=None):
+    """AI answer from retrieved file excerpts only (+ chat context)."""
+    from groq import Groq
+    messages = [{"role": "system", "content": FILE_CHAT_SYSTEM_PROMPT}]
+    for turn in (history or [])[-6:]:  # recent context for follow-ups
+        role = turn.get("role")
+        content = (turn.get("content") or "").strip()
+        if role in ("user", "assistant") and content:
+            messages.append({"role": role, "content": content[:1500]})
+    messages.append({"role": "user", "content":
+        f"File excerpts (only source you may use):\n{evidence_text}\n\n"
+        f"Prompt: {question}"})
+    completion = Groq(api_key=api_key).chat.completions.create(
+        model=model or DEFAULT_MODEL, messages=messages, temperature=0.1)
+    return completion.choices[0].message.content

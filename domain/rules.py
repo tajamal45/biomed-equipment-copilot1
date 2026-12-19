@@ -44,9 +44,11 @@ def same_device(a_manufacturer, a_model, b_manufacturer, b_model):
 
 
 def evidence_is_sufficient(sources):
-    """Gate 2: at least one real source from this model's manual, or no answer."""
-    return bool(sources) and all(s.manual_name and s.page and s.excerpt.strip()
-                                  for s in sources)
+    """Gate 2: at least one real source, or no answer. A source must name its
+    document and where in it (manual page, or file page/section/line)."""
+    return bool(sources) and all(
+        s.manual_name and (s.page or getattr(s, "locator", "")) and s.excerpt.strip()
+        for s in sources)
 
 
 def require_citations(sources):
@@ -74,3 +76,24 @@ def validate_staff_set_pm(task, due_date):
         raise ValueError("Authorized staff must set the due date. "
                          "This app does not suggest maintenance intervals.")
     return date.fromisoformat(str(due_date))  # raises ValueError if not a date
+
+
+# --- Chat with uploaded files -------------------------------------------------
+FILE_NOT_FOUND_MESSAGE = (
+    "I could not find that in your uploaded files. Try different words, "
+    "choose more files in Step 2, or upload the file that contains it. "
+    "I will not guess an answer that is not in your files."
+)
+NO_FILES_MESSAGE = (
+    "Upload a file first (Step 1), then ask about it here. "
+    "I can only answer from files you upload and choose."
+)
+SUMMARY_HINTS = ("summarize", "summarise", "summary", "key points",
+                 "main points", "overview", "what is this file about",
+                 "what is this document about", "brief me")
+
+
+def is_summary_prompt(prompt):
+    """Summary prompts need broad retrieval, not one keyword match."""
+    text = (prompt or "").lower()
+    return any(h in text for h in SUMMARY_HINTS)
