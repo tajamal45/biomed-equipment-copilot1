@@ -207,8 +207,15 @@ they contain no SQL, retrieval, or safety logic.
    set `GROQ_API_KEY` in Streamlit Secrets/env. Model is fixed to
    `qwen/qwen3.8-27b` (admin `GROQ_MODEL` override only). Users never
    paste a key or pick a model; the key value is never displayed, stored
-   in the DB, logged, or committed. Missing key → exact-text mode with a
-   plain admin message. Usage counts against the admin's Groq account.
+   in the DB, logged, or committed. Secret lookup is robust
+   (`infrastructure/server_config.py`: exact name, case-insensitive,
+   `GROQ_KEY` alias, nested `[groq] api_key`, quotes/whitespace cleaned,
+   placeholders = not set; env fallback). Missing key → exact-text mode
+   plus an in-app red fix box (exact Secrets TOML, Save → Reboot, common
+   mistakes checklist) on both AI pages and in Settings, and a
+   **Test Groq connection** button (tiny ping, no file text, plain
+   invalid-key/model/rate-limit errors, key never echoed). Usage counts
+   against the admin's Groq account.
 6. **Documented parts only** — manual + page required to save a part.
 7. **Staff-set PM only** — missing due date is an error; no interval logic.
 8. **Scope honesty** — "not a medical device / not repair authorization"

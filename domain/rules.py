@@ -105,6 +105,37 @@ def is_summary_prompt(prompt):
 ADMIN_KEY_MESSAGE = ("Groq key is not set. App admin: add GROQ_API_KEY in "
                      "Streamlit Secrets, then reboot.")
 
+# Shown in-app when the key is missing, so the admin can fix it without
+# guessing. Placeholder values only — a real key never goes in code/chat.
+GROQ_FIX_TOML = (
+    'ADMIN_PASSWORD = "your-new-strong-password"\n'
+    'GROQ_API_KEY = "paste-your-new-groq-key-here"'
+)
+GROQ_FIX_STEPS = (
+    "Streamlit Cloud → your app (biomed-equipment-copilot1) → "
+    "⋮ / Settings → Secrets",
+    "Paste the two lines below (replace the placeholder with a NEW "
+    "Groq key from console.groq.com)",
+    "Click Save, then Reboot the app",
+    "Come back here — the status must say Groq key: Set ✅. "
+    "Tick the big ✅ box, then ask",
+)
+GROQ_FIX_CHECKLIST = (
+    "Name is exactly GROQ_API_KEY (capital letters)",
+    'Quotes around the key: GROQ_API_KEY = "your-key-here"',
+    "No spaces or line breaks inside the key",
+    "Saved in the SAME app you are using (biomed-equipment-copilot1), "
+    "not a different app",
+    "You clicked Save AND Reboot after saving",
+    "It is a NEW key from console.groq.com — not an old key that was "
+    "ever pasted in chat",
+    "Never put the key in GitHub or in chat",
+)
+GROQ_FIX_LOCAL_NOTE = (
+    "Running on your own computer instead? Put the same two lines in "
+    ".streamlit/secrets.toml, then restart the app."
+)
+
 
 def ai_status_text(key_set, consent, model=""):
     """One clear status line shown right above the chat / Ask button."""

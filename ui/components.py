@@ -10,7 +10,7 @@ import streamlit as st
 from application import use_cases
 from domain import rules
 from domain.models import DeviceIdentity
-from infrastructure import groq_adapter
+from infrastructure import groq_adapter, server_config
 
 PAGES = ["🏠 Start", "🩺 Devices", "📚 Manuals", "🔎 Ask Manual",
          "💬 Chat with Files", "🎫 Tickets", "🔩 Parts",
@@ -28,12 +28,14 @@ SAFETY = (
 
 
 def secret(name, default=""):
+    """Server secret, robust to case/alias/nested TOML (see
+    infrastructure.server_config). Value is never displayed."""
     try:
-        if name in st.secrets:
-            return str(st.secrets[name])
+        secrets = st.secrets
+        list(secrets.keys())  # raises if no secrets are configured
     except Exception:
-        pass
-    return os.environ.get(name, default)
+        secrets = {}
+    return server_config.resolve_secret(name, secrets, os.environ, default)
 
 
 def go(page):
@@ -102,18 +104,46 @@ def groq_model():
     return groq_adapter.resolve_model(secret("GROQ_MODEL"))
 
 
+def groq_test_button(key_prefix):
+    """Admin test: tiny ping, no file/manual text, key never shown."""
+    if st.button("🧪 Test Groq connection (sends a tiny test message, "
+                 "no file text)", key=f"{key_prefix}_groq_test",
+                 use_container_width=True):
+        with st.spinner("Testing Groq…"):
+            st.session_state["groq_test_result"] = groq_adapter.test_connection(
+                groq_key(), groq_model())
+    result = st.session_state.get("groq_test_result")
+    if result:
+        ok, message = result
+        (st.success if ok else st.error)(message)
+
+
+def groq_fix_box(key_prefix):
+    """Prominent fix steps when the server key is missing."""
+    st.error("❌ **Groq key: Not set — AI chatbot cannot answer yet.** "
+             "The app admin must add the key in Streamlit Secrets "
+             "(1 minute). Until then you only get exact text.")
+    st.markdown("**Fix it now:**")
+    for i, step in enumerate(rules.GROQ_FIX_STEPS, 1):
+        st.markdown(f"{i}. {step}")
+    st.code(rules.GROQ_FIX_TOML, language="toml")
+    st.markdown("**Then click Save → Reboot app.** After reboot the "
+                "status above must say **Groq key: Set ✅**.")
+    with st.expander("✅ Common mistakes checklist — check these"):
+        for item in rules.GROQ_FIX_CHECKLIST:
+            st.markdown(f"- {item}")
+        st.caption(rules.GROQ_FIX_LOCAL_NOTE)
+
+
 def groq_status_panel():
     """Settings view: model + key status (never the key value)."""
     st.markdown(f"**🤖 AI model:** `{groq_model()}` (fixed)")
     if groq_key():
         st.success("✅ Groq key is set on the server. Tick the big ✅ box "
                    "above the chat / Ask button to get AI answers.")
+        groq_test_button("settings")
     else:
-        st.warning(f"⚠️ {rules.ADMIN_KEY_MESSAGE}")
-        st.write("In Streamlit Cloud: **App settings → Secrets**, add "
-                 "`GROQ_API_KEY` with a NEW key from console.groq.com, "
-                 "save, then reboot the app. Never put the key in GitHub "
-                 "or in chat. Until then the app shows exact text only.")
+        groq_fix_box("settings")
     st.caption("AI usage counts against the app admin's Groq account for "
                "everyone who uses this app. The login protects it — do "
                "not share the password widely.")
@@ -147,10 +177,13 @@ def groq_ai_controls(kind, key_prefix):
         st.caption("Tick this = AI answer. Untick = only exact text, "
                    "nothing sent.")
         st.markdown(f"**{rules.ai_status_text(key_set, consent, groq_model())}**")
-        warning = rules.ai_warning_text(key_set, consent)
-        if warning:
-            st.warning(warning)
+        if not key_set:
+            groq_fix_box(key_prefix)
+        elif not consent:
+            st.warning(rules.ai_warning_text(key_set, consent))
         else:
             st.success("✅ AI is ON. Ask below — Groq will answer only from "
                        "the matching text, with citations.")
+        if key_set:
+            groq_test_button(key_prefix)
     return consent

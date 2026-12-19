@@ -79,9 +79,15 @@ the chat / Ask button, then ask. The status line shows
 > check your Groq console. The login protects the app; do not share the
 > password widely.
 
-If the status says **Groq key: Not set ❌**, the admin must add
-`GROQ_API_KEY` in Streamlit Secrets and reboot. Until then Ask Manual and
-Chat with Files still work in exact-text (retrieval-only) mode.
+If the status says **Groq key: Not set ❌**, the app shows a red fix box
+with the exact steps. In short: Streamlit Cloud → your app
+(`biomed-equipment-copilot1`) → **⋮ / Settings → Secrets** → paste the two
+lines from Deploy below → **Save → Reboot app**. The status must then say
+**Groq key: Set ✅**; tap **🧪 Test Groq connection** to verify (tiny test
+message, no file text). Common mistakes: wrong name (must be exactly
+`GROQ_API_KEY`), missing quotes, spaces inside the key, saved in a
+different app, or no reboot after saving. Until the key is set, Ask Manual
+and Chat with Files still work in exact-text (retrieval-only) mode.
 
 ## Test it in 1 minute (demo data)
 
