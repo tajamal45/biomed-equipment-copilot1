@@ -8,6 +8,7 @@ import os
 import streamlit as st
 
 from application import use_cases
+from domain import rules
 from domain.models import DeviceIdentity
 from infrastructure import groq_adapter
 
@@ -147,3 +148,50 @@ def groq_panel(key_prefix):
                 groq_adapter.DEFAULT_MODEL
                 if groq_adapter.DEFAULT_MODEL in models else models[0])
         st.selectbox("Pick a Groq model", models, key="groq_model")
+
+
+def groq_ai_controls(kind, key_prefix):
+    """Big, impossible-to-miss Groq key + consent block.
+
+    Rendered directly above the chat input / Ask button. Consent is one
+    shared session choice ("groq_consent") for Ask Manual + Chat with
+    Files, remembered across pages/reruns, and NEVER pre-ticked: nothing
+    is sent to Groq unless the user ticks it AND a key is set.
+    Returns the consent bool.
+    """
+    # Migrate the old per-page chat consent key, if it was ever ticked.
+    if "groq_consent" not in st.session_state and "chat_consent" in st.session_state:
+        st.session_state["groq_consent"] = bool(st.session_state["chat_consent"])
+    what = "file" if kind == "files" else "manual"
+    with st.container(border=True):
+        st.markdown("### 🤖 Groq AI answer (optional)")
+        st.write("**Want an AI-written answer?** 1) Paste your free Groq key. "
+                 "2) Tick the big ✅ box below. 3) Ask your question. "
+                 "Without both, you still get the exact text — and nothing "
+                 "is sent to Groq.")
+        if groq_key():
+            st.success("✅ Groq key is added. Now tick the big box below, then ask.")
+            with st.expander("🔑 Change Groq key / model"):
+                groq_panel(key_prefix)
+        else:
+            st.info("🔑 **No Groq key yet.** Get a free key at "
+                    "[console.groq.com](https://console.groq.com) → API Keys, "
+                    "then paste it here. Chat still works without a key in "
+                    "exact-text mode.")
+            groq_panel(key_prefix)
+        consent = st.checkbox(
+            f"✅ Allow Groq AI answer — send matching {what} text to Groq",
+            key="groq_consent",
+            help="Tick this + paste your free Groq key = AI answer. "
+                 "Untick = only exact file text, nothing sent.")
+        st.caption("Tick this + paste your free Groq key = AI answer. "
+                   "Untick = only exact text, nothing sent.")
+        model = st.session_state.get("groq_model") or groq_adapter.DEFAULT_MODEL
+        st.markdown(f"**{rules.ai_status_text(bool(groq_key()), consent, model)}**")
+        warning = rules.ai_warning_text(bool(groq_key()), consent)
+        if warning:
+            st.warning(warning)
+        else:
+            st.success("✅ AI is ON. Ask below — Groq will answer only from "
+                       "the matching text, with citations.")
+    return consent

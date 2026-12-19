@@ -73,11 +73,7 @@ def chat_with_files(prompt, selected_file_ids, history=None, groq_key="",
         return ChatAnswer(status="not_found", question=prompt,
                           note=rules.FILE_NOT_FOUND_MESSAGE)
     if not groq_key or not consent_to_send:
-        note = ("File-search mode (no Groq key): here are the exact excerpts "
-                "from your files. Add your free key for an AI-written answer."
-                if not groq_key else
-                "Nothing was sent to Groq (box not ticked). "
-                "Here are the exact excerpts from your files.")
+        note = rules.ai_off_note("files")
         return ChatAnswer(status="evidence_only", question=prompt,
                           sources=sources, note=note)
     answer = answerer or groq_adapter.answer_from_files

@@ -200,8 +200,11 @@ they contain no SQL, retrieval, or safety logic.
 4. **Citations mandatory** — answers always render their `SourceReference`s;
    `capture_source` refuses an answer without manual+page sources.
 5. **Consent + BYOK** — excerpts leave the app only if the user ticked the
-   box and supplied their own Groq key (session-only, never stored/logged/
-   committed; optional `GROQ_API_KEY` secret is a deployment fallback).
+   big ✅ "Allow Groq AI answer" box (directly above the chat input / Ask
+   button, never pre-ticked, shared session choice across both pages, with a
+   plain key/consent/model status line) and supplied their own Groq key
+   (session-only, never stored/logged/committed; optional `GROQ_API_KEY`
+   secret is a deployment fallback).
 6. **Documented parts only** — manual + page required to save a part.
 7. **Staff-set PM only** — missing due date is an error; no interval logic.
 8. **Scope honesty** — "not a medical device / not repair authorization"

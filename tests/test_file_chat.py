@@ -14,6 +14,7 @@ import zipfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from application import file_chat
+from domain import rules
 from infrastructure import file_extraction
 from infrastructure import sqlite_repository as repo
 
@@ -141,6 +142,10 @@ class FileChatTest(unittest.TestCase):
             consent_to_send=False, answerer=fake_answerer, db_path=self.db)
         self.assertEqual(ans.status, "evidence_only")
         self.assertNotIn("evidence", seen)
+        # Plain instruction, not the old confusing wording.
+        self.assertIn("AI is OFF (tick-box off or no Groq key)", ans.note)
+        self.assertIn("big ✅ box above the chat", ans.note)
+        self.assertNotIn("Nothing was sent to Groq (box not ticked)", ans.note)
         ans = file_chat.chat_with_files(
             "fault code E42", [guide_id], groq_key="fake",
             consent_to_send=True, answerer=fake_answerer, db_path=self.db)
@@ -186,6 +191,32 @@ class FileChatTest(unittest.TestCase):
         with self.assertRaises(file_extraction.UnsupportedFile):
             file_extraction.validate_upload(
                 "big.pdf", b"x" * (file_extraction.MAX_FILE_BYTES + 1))
+
+
+class GroqConsentUxTest(unittest.TestCase):
+    """Status line + warning shown above the chat / Ask button."""
+
+    def test_status_line_all_states(self):
+        self.assertEqual(
+            rules.ai_status_text(True, True, "llama-x"),
+            "Groq key: Set ✅ · AI consent: ON ✅ · Model: llama-x")
+        self.assertEqual(
+            rules.ai_status_text(False, False, ""),
+            "Groq key: Not set ❌ · AI consent: OFF ❌ · Model: default")
+
+    def test_warning_when_key_set_but_box_off(self):
+        self.assertEqual(
+            rules.ai_warning_text(True, False),
+            "⚠️ AI is OFF because the tick-box is off. Tick it, then ask.")
+        self.assertIsNone(rules.ai_warning_text(True, True))
+        self.assertIn("no Groq key", rules.ai_warning_text(False, True))
+        self.assertIn("AI is OFF", rules.ai_warning_text(False, False))
+
+    def test_ai_off_notes_instruct_user(self):
+        self.assertIn("big ✅ box above the chat", rules.ai_off_note("files"))
+        self.assertIn("exact text from your files", rules.ai_off_note("files"))
+        self.assertIn("big ✅ box above the Ask button",
+                      rules.ai_off_note("manual"))
 
 
 if __name__ == "__main__":

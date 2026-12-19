@@ -66,11 +66,7 @@ def ask_manual(device, question, groq_key="", groq_model="",
         return Answer(status="not_found", device=device, question=question,
                       note=rules.NOT_FOUND_MESSAGE)
     if not groq_key or not consent_to_send:
-        note = ("Manual-search mode (no Groq key): here are the exact manual "
-                "excerpts. Add your free key for an AI-written summary."
-                if not groq_key else
-                "Nothing was sent to Groq (box not ticked). "
-                "Here are the exact manual excerpts.")
+        note = rules.ai_off_note("manual")
         return Answer(status="evidence_only", device=device, question=question,
                       sources=sources, note=note)
     summarise = summariser or groq_adapter.summarise_evidence

@@ -83,7 +83,10 @@ You should get the demo answer citing page 12. (Acme/VitaMonitor are fictional.)
    (many at once, 25 MB each) and tap **Upload and read files**.
 2. **Step 2:** tick which files to chat with (all are ticked by default).
    Only ticked files are searched. Delete a file with 🗑️.
-3. **Step 3:** type a prompt in the chat box, or tap an example
+3. **Step 3:** for an AI answer, paste your free Groq key and tick the big
+   **✅ Allow Groq AI answer** box just above the chat box (check the status
+   line says key Set ✅ and consent ON ✅), then type a prompt in the chat
+   box, or tap an example
    ("Summarize this file", "What are the key points?",
    "Find fault codes mentioned"). Follow-up prompts work. Every answer
    shows its source excerpts with citations like `[manual.pdf, p. 2]`.

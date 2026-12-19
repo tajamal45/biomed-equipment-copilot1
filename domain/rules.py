@@ -97,3 +97,36 @@ def is_summary_prompt(prompt):
     """Summary prompts need broad retrieval, not one keyword match."""
     text = (prompt or "").lower()
     return any(h in text for h in SUMMARY_HINTS)
+
+
+# --- Groq consent UX: plain status, never pre-ticked --------------------------
+def ai_status_text(key_set, consent, model=""):
+    """One clear status line shown right above the chat / Ask button."""
+    return (f"Groq key: {'Set ✅' if key_set else 'Not set ❌'} · "
+            f"AI consent: {'ON ✅' if consent else 'OFF ❌'} · "
+            f"Model: {model or 'default'}")
+
+
+def ai_warning_text(key_set, consent):
+    """Prominent warning when AI will not run, or None when it will."""
+    if key_set and consent:
+        return None
+    if key_set and not consent:
+        return "⚠️ AI is OFF because the tick-box is off. Tick it, then ask."
+    if consent and not key_set:
+        return ("⚠️ AI is OFF because no Groq key is added. "
+                "Paste your free Groq key above, then ask.")
+    return ("⚠️ AI is OFF. To get an AI answer: paste your free Groq key, "
+            "tick the big ✅ box, then ask. Without that, you get the "
+            "exact text only and nothing is sent to Groq.")
+
+
+def ai_off_note(source="files"):
+    """Retrieval-only note that tells the user exactly how to turn AI on."""
+    if source == "manual":
+        return ("AI is OFF (tick-box off or no Groq key). Tick the big ✅ box "
+                "above the Ask button and add your Groq key, then ask again. "
+                "For now, here is the exact text from the manual:")
+    return ("AI is OFF (tick-box off or no Groq key). Tick the big ✅ box "
+            "above the chat and add your Groq key, then ask again. "
+            "For now, here is the exact text from your files:")
