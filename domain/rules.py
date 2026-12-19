@@ -100,33 +100,37 @@ def is_summary_prompt(prompt):
 
 
 # --- Groq consent UX: plain status, never pre-ticked --------------------------
+# No BYOK: the key is server-side (Streamlit Secrets / env, admin only) and
+# the model is fixed. Users only tick consent before excerpts are sent.
+ADMIN_KEY_MESSAGE = ("Groq key is not set. App admin: add GROQ_API_KEY in "
+                     "Streamlit Secrets, then reboot.")
+
+
 def ai_status_text(key_set, consent, model=""):
     """One clear status line shown right above the chat / Ask button."""
-    return (f"Groq key: {'Set ✅' if key_set else 'Not set ❌'} · "
-            f"AI consent: {'ON ✅' if consent else 'OFF ❌'} · "
-            f"Model: {model or 'default'}")
+    return (f"Model: {model or 'default'} · "
+            f"Groq key: {'Set ✅' if key_set else 'Not set ❌'} · "
+            f"AI consent: {'ON ✅' if consent else 'OFF ❌'}")
 
 
 def ai_warning_text(key_set, consent):
     """Prominent warning when AI will not run, or None when it will."""
     if key_set and consent:
         return None
-    if key_set and not consent:
-        return "⚠️ AI is OFF because the tick-box is off. Tick it, then ask."
-    if consent and not key_set:
-        return ("⚠️ AI is OFF because no Groq key is added. "
-                "Paste your free Groq key above, then ask.")
-    return ("⚠️ AI is OFF. To get an AI answer: paste your free Groq key, "
-            "tick the big ✅ box, then ask. Without that, you get the "
-            "exact text only and nothing is sent to Groq.")
+    if not key_set:
+        return (f"⚠️ AI is OFF. {ADMIN_KEY_MESSAGE} "
+                "Until then you get the exact text only and nothing is "
+                "sent to Groq.")
+    return "⚠️ AI is OFF because the tick-box is off. Tick it, then ask."
 
 
-def ai_off_note(source="files"):
-    """Retrieval-only note that tells the user exactly how to turn AI on."""
-    if source == "manual":
-        return ("AI is OFF (tick-box off or no Groq key). Tick the big ✅ box "
-                "above the Ask button and add your Groq key, then ask again. "
-                "For now, here is the exact text from the manual:")
-    return ("AI is OFF (tick-box off or no Groq key). Tick the big ✅ box "
-            "above the chat and add your Groq key, then ask again. "
-            "For now, here is the exact text from your files:")
+def ai_off_note(source="files", key_set=True):
+    """Retrieval-only note that tells the user/admin exactly what to do."""
+    where = "the Ask button" if source == "manual" else "the chat"
+    exact = ("the exact text from the manual" if source == "manual"
+             else "the exact text from your files")
+    if not key_set:
+        return (f"AI is OFF. {ADMIN_KEY_MESSAGE} "
+                f"For now, here is {exact}:")
+    return (f"AI is OFF because the tick-box is off. Tick the big ✅ box "
+            f"above {where}, then ask again. For now, here is {exact}:")

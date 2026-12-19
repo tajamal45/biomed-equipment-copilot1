@@ -134,6 +134,7 @@ class FileChatTest(unittest.TestCase):
         seen = {}
 
         def fake_answerer(key, model, prompt, evidence, history):
+            seen["model"] = model
             seen["evidence"] = evidence
             return "Sensor cable not detected [pump-guide.md, section: Pump Guide]."
 
@@ -143,13 +144,14 @@ class FileChatTest(unittest.TestCase):
         self.assertEqual(ans.status, "evidence_only")
         self.assertNotIn("evidence", seen)
         # Plain instruction, not the old confusing wording.
-        self.assertIn("AI is OFF (tick-box off or no Groq key)", ans.note)
+        self.assertIn("AI is OFF because the tick-box is off", ans.note)
         self.assertIn("big ✅ box above the chat", ans.note)
         self.assertNotIn("Nothing was sent to Groq (box not ticked)", ans.note)
         ans = file_chat.chat_with_files(
             "fault code E42", [guide_id], groq_key="fake",
             consent_to_send=True, answerer=fake_answerer, db_path=self.db)
         self.assertEqual(ans.status, "answered")
+        self.assertEqual(seen["model"], "qwen/qwen3.8-27b")
         self.assertIn("pump-guide.md", seen["evidence"])
 
     def test_follow_up_uses_history_context(self):
@@ -193,23 +195,45 @@ class FileChatTest(unittest.TestCase):
                 "big.pdf", b"x" * (file_extraction.MAX_FILE_BYTES + 1))
 
 
+class MissingServerKeyTest(unittest.TestCase):
+    def test_missing_key_exact_text_plus_admin_message(self):
+        # Reuse FileChatTest upload helper via a fresh instance setup.
+        case = FileChatTest("test_summary_prompt_retrieves_broadly")
+        case.setUp()
+        try:
+            guide_id, _, _ = case.upload()
+            ans = file_chat.chat_with_files(
+                "fault code E42", [guide_id], groq_key="",
+                consent_to_send=True, db_path=case.db)
+            self.assertEqual(ans.status, "evidence_only")
+            self.assertIn("Groq key is not set. App admin: add "
+                          "GROQ_API_KEY in Streamlit Secrets, then reboot.",
+                          ans.note)
+            self.assertTrue(ans.sources)
+        finally:
+            case.tearDown()
+
+
 class GroqConsentUxTest(unittest.TestCase):
     """Status line + warning shown above the chat / Ask button."""
 
     def test_status_line_all_states(self):
         self.assertEqual(
-            rules.ai_status_text(True, True, "llama-x"),
-            "Groq key: Set ✅ · AI consent: ON ✅ · Model: llama-x")
+            rules.ai_status_text(True, True, "qwen/qwen3.8-27b"),
+            "Model: qwen/qwen3.8-27b · Groq key: Set ✅ · "
+            "AI consent: ON ✅")
         self.assertEqual(
-            rules.ai_status_text(False, False, ""),
-            "Groq key: Not set ❌ · AI consent: OFF ❌ · Model: default")
+            rules.ai_status_text(False, False, "qwen/qwen3.8-27b"),
+            "Model: qwen/qwen3.8-27b · Groq key: Not set ❌ · "
+            "AI consent: OFF ❌")
 
     def test_warning_when_key_set_but_box_off(self):
         self.assertEqual(
             rules.ai_warning_text(True, False),
             "⚠️ AI is OFF because the tick-box is off. Tick it, then ask.")
         self.assertIsNone(rules.ai_warning_text(True, True))
-        self.assertIn("no Groq key", rules.ai_warning_text(False, True))
+        self.assertIn("add GROQ_API_KEY in Streamlit Secrets",
+                      rules.ai_warning_text(False, True))
         self.assertIn("AI is OFF", rules.ai_warning_text(False, False))
 
     def test_ai_off_notes_instruct_user(self):

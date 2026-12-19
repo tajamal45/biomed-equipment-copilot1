@@ -39,7 +39,7 @@ diagrams, is in **[ARCHITECTURE.md](ARCHITECTURE.md)**.
   attached (you review before saving)
 - **🔩 Parts** — documented spare parts only, each tied to a manual + page
 - **🗓️ Maintenance** — PM plans with due dates set by staff; overdue items are highlighted
-- **⚙️ Settings / Help** — Groq key, demo data, help
+- **⚙️ Settings / Help** — AI model/status, demo data, help
 
 ## Mobile + PC
 
@@ -49,7 +49,7 @@ The app works on **both phone and computer** with the same link:
   Start from **🏠 Start → 🔎 Ask Manual**. The menu is at the top-left (☰) if you need it.
 - **On a computer:** sidebar menu on the left, wider layout, buttons in two columns.
 - Ask Manual is always 3 steps: **1** choose the exact device,
-  **2** say what you need to find (Groq key optional — it works without a key),
+  **2** say what you need to find (tick the big ✅ box for an AI answer),
   **3** check the cited source page, then capture it into a ticket.
 
 ## Login (read this first)
@@ -59,17 +59,29 @@ The app works on **both phone and computer** with the same link:
 - If no password was set, the first-time password is `admin123`. Set a real
   `ADMIN_PASSWORD` before sharing the app.
 
-## Free Groq AI key (BYOK — bring your own key)
+## Groq AI (admin key, fixed model — no BYOK)
 
-1. Go to [console.groq.com](https://console.groq.com) and sign in (free).
-2. Open **API Keys** → **Create API Key** → copy the key.
-3. In this app, go to **🔎 Ask Manual** or **💬 Chat with Files** (or Settings / Help), paste your key,
-   tap **Load models from my key**, and pick a model from the list.
-4. Your key stays only in your browser session. It is never saved in the
-   database, never logged, and never put on GitHub.
+Users do **not** paste a key and do **not** pick a model. The app uses:
 
-No key? The app still works: Ask Manual and Chat with Files show the exact
-excerpts (retrieval-only mode).
+- **Model (fixed): `qwen/qwen3.8-27b`** (admin may override with a
+  `GROQ_MODEL` secret — users cannot change it)
+- **Key (server-side):** the app admin puts a **new** Groq key in Streamlit
+  Secrets as `GROQ_API_KEY` (see Deploy below). It is never shown in the
+  app, never saved in the database, and must never be put in GitHub or chat.
+  Rotate it in the Groq console if it is ever exposed.
+
+To get an AI answer, just tick the big **✅ Allow Groq AI answer** box above
+the chat / Ask button, then ask. The status line shows
+`Model: qwen/qwen3.8-27b · Groq key: Set ✅ · AI consent: ON ✅`.
+
+> ⚠️ **Usage counts against the admin's Groq account** for everyone who
+> uses the app, and `qwen/qwen3.8-27b` may have free-tier limits or cost —
+> check your Groq console. The login protects the app; do not share the
+> password widely.
+
+If the status says **Groq key: Not set ❌**, the admin must add
+`GROQ_API_KEY` in Streamlit Secrets and reboot. Until then Ask Manual and
+Chat with Files still work in exact-text (retrieval-only) mode.
 
 ## Test it in 1 minute (demo data)
 
@@ -83,7 +95,7 @@ You should get the demo answer citing page 12. (Acme/VitaMonitor are fictional.)
    (many at once, 25 MB each) and tap **Upload and read files**.
 2. **Step 2:** tick which files to chat with (all are ticked by default).
    Only ticked files are searched. Delete a file with 🗑️.
-3. **Step 3:** for an AI answer, paste your free Groq key and tick the big
+3. **Step 3:** for an AI answer, tick the big
    **✅ Allow Groq AI answer** box just above the chat box (check the status
    line says key Set ✅ and consent ON ✅), then type a prompt in the chat
    box, or tap an example
@@ -127,13 +139,19 @@ manuals — `.gitignore` already blocks them.
 1. Go to [share.streamlit.io](https://share.streamlit.io) and sign in with GitHub.
 2. **New app** → repository `biomed-equipment-copilot1`, branch `main`,
    main file **`app.py`**.
-3. Open **Advanced settings → Secrets** and paste only this (use a **new** password):
+3. Open **Advanced settings → Secrets** and paste this (use a **new**
+   password and a **new** Groq key from
+   [console.groq.com](https://console.groq.com) → API Keys):
 
 ```toml
 ADMIN_PASSWORD = "your-new-strong-password"
+GROQ_API_KEY = "paste-your-new-groq-key-here"
 ```
 
-No Groq key is needed in Secrets — each user adds their own free key inside the app.
+The model is fixed to `qwen/qwen3.8-27b`. Optional admin override only:
+`GROQ_MODEL = "qwen/qwen3.8-27b"`. Never commit a real key to GitHub.
+AI usage counts against the admin's Groq account — check free-tier
+limits/cost in the Groq console.
 
 4. Tap **Deploy**. When it opens, sign in with username **`admin`** and your new password.
 
@@ -150,7 +168,8 @@ python -m unittest discover -s tests -v
 Covers the safety gates: no device = blocked, wrong-model isolation
 (X100 vs X1000), insufficient evidence = no invented answer (Groq not
 called), citation page numbers, ticket drafts carrying captured sources,
-staff-set PM dates, documented parts, Groq model filtering, and Chat with
+staff-set PM dates, documented parts, fixed Groq model/server-key
+(no BYOK), and Chat with
 Files (upload/index PDF-TXT-MD-CSV-DOCX, only chosen files searched,
 filename+page citations, follow-ups, summary prompts, delete removes chunks).
 

@@ -48,13 +48,13 @@ needs it. If a feature cannot be traced to the problem, it is not here
 ```
 
 Supporting modules (not the centre): documented **Parts**, staff-set
-**Maintenance** plans, **Settings** (Groq key, demo data, help).
+**Maintenance** plans, **Settings** (AI model/status, demo data, help).
 
 **Added at Noah's request — 💬 Chat with Files:** a separate document-Q&A
 flow over files the user uploads and chooses (PDF/TXT/MD/CSV/DOCX). It does
 not replace Ask Manual's exact-model safety scope; it reuses the same
 evidence-first gates (chosen-files-only retrieval, citations, no evidence =
-no AI call, consent + BYOK). See *Chat-with-Files data flow* below.
+no AI call, consent + server key). See *Chat-with-Files data flow* below.
 
 ## Diagram
 
@@ -75,7 +75,7 @@ flowchart TD
         REPO["SQLite repository"]
         PDF["PDF extraction<br/>(page numbers kept)"]
         IDX["Retrieval index<br/>(BM25-style, exact-model chunks only)"]
-        GROQ["Groq adapter<br/>(summarises evidence only, BYOK)"]
+        GROQ["Groq adapter<br/>(summarises evidence only,<br/>fixed qwen/qwen3.8-27b, server key)"]
     end
     START --> UC
     ASK --> UC
@@ -84,7 +84,7 @@ flowchart TD
     UC --> REPO
     UC --> PDF
     UC --> IDX
-    UC -->|"only with evidence + consent + user key"| GROQ
+    UC -->|"only with evidence + consent + server key"| GROQ
 ```
 
 Dependency rule: `ui → application → domain`, and `application → infrastructure`.
@@ -107,13 +107,14 @@ infrastructure/
   pdf_extraction.py                 PDF -> [(page, text)], scanned-PDF rejection
   file_extraction.py                PDF/TXT/MD/CSV/DOCX -> cited sections
   retrieval_index.py                BM25-style evidence search over page chunks
-  groq_adapter.py                   BYOK Groq: load models, summarise evidence
+  groq_adapter.py                   Groq: fixed qwen/qwen3.8-27b, server key,
+                                    summarise evidence only
 ui/
   shell.py                          Login (admin) + sidebar navigation
   pages.py                          Start, Devices, Manuals, Ask Manual,
                                     Chat with Files, Tickets, Parts,
                                     Maintenance, Settings
-  components.py                     Page header, device picker, Groq panel
+  components.py                     Page header, device picker, consent/status
   styles.py                         Responsive CSS (mobile single-column,
                                     big tap targets; PC sidebar + wide layout)
 tests/test_problem_workflow.py      Domain/workflow tests (12)
@@ -148,8 +149,8 @@ they contain no SQL, retrieval, or safety logic.
    message and offers no search. *(Gate: no model = no answer.)*
 2. **Step 2 — What do you need to find?** Topic button (fault / inspection /
    accessory / service) or free-text question. Optional: paste own free
-   Groq key, load models from that key, pick one; tick consent to send
-   excerpts to Groq.
+   tick the big consent box to send excerpts to Groq (fixed model
+   qwen/qwen3.8-27b, admin server key — users never paste a key).
 3. `ask_manual` loads page chunks **only** for that exact manufacturer+model
    (SQL filter), then `retrieval_index.find_evidence` scores them.
    - No manual for the model → `no_manual`: "upload it first".
@@ -199,12 +200,15 @@ they contain no SQL, retrieval, or safety logic.
    summariser is not called).
 4. **Citations mandatory** — answers always render their `SourceReference`s;
    `capture_source` refuses an answer without manual+page sources.
-5. **Consent + BYOK** — excerpts leave the app only if the user ticked the
-   big ✅ "Allow Groq AI answer" box (directly above the chat input / Ask
-   button, never pre-ticked, shared session choice across both pages, with a
-   plain key/consent/model status line) and supplied their own Groq key
-   (session-only, never stored/logged/committed; optional `GROQ_API_KEY`
-   secret is a deployment fallback).
+5. **Consent + server key (no BYOK)** — excerpts leave the app only if
+   the user ticked the big ✅ "Allow Groq AI answer" box (directly above
+   the chat input / Ask button, never pre-ticked, shared session choice
+   across both pages, plain model/key/consent status line) AND the admin
+   set `GROQ_API_KEY` in Streamlit Secrets/env. Model is fixed to
+   `qwen/qwen3.8-27b` (admin `GROQ_MODEL` override only). Users never
+   paste a key or pick a model; the key value is never displayed, stored
+   in the DB, logged, or committed. Missing key → exact-text mode with a
+   plain admin message. Usage counts against the admin's Groq account.
 6. **Documented parts only** — manual + page required to save a part.
 7. **Staff-set PM only** — missing due date is an error; no interval logic.
 8. **Scope honesty** — "not a medical device / not repair authorization"
@@ -217,9 +221,9 @@ GitHub repo (tajamal45/biomed-equipment-copilot1, public)
         │  push this folder
         ▼
 Streamlit Community Cloud ── main file: app.py
-        │  Secrets: ADMIN_PASSWORD only (new strong password)
+        │  Secrets: ADMIN_PASSWORD + GROQ_API_KEY (new key)
         ▼
-Users sign in as admin ──► paste own free Groq key in Ask Manual (BYOK)
+Users sign in as admin ──► tick ✅ consent ──► Groq qwen/qwen3.8-27b
 ```
 
 - Dependencies are only `streamlit`, `groq`, `PyMuPDF`; storage is stdlib
@@ -241,8 +245,9 @@ Users sign in as admin ──► paste own free Groq key in Ask Manual (BYOK)
 - No reports/analytics dashboard as a centrepiece (Start shows one quiet
   counts line, secondary to the workflow).
 - No RBAC / multi-role user system — one prototype `admin` login only.
-- No second AI provider (no Gemini): free Groq BYOK only, plus
-  retrieval-only mode without a key.
+- No second AI provider (no Gemini), no BYOK/model picker: Groq with a
+  fixed model + admin server key only, plus retrieval-only mode when the
+  key is not set or consent is off.
 - No inventory/asset management beyond the device identity needed to scope
   manuals (no purchasing, depreciation, location tracking workflows).
 - No prescribed PM intervals, part substitutions, or generated part numbers.
@@ -272,4 +277,4 @@ This architecture intentionally does **not** carry over:
 What *was* kept is only what the problem itself demands and what Noah asked
 for in this build: exact-model cited retrieval, ticket preparation from
 captured sources, documented parts, staff-set PM, simple mobile+PC UI,
-Streamlit + GitHub + free Groq BYOK.
+Streamlit + GitHub + Groq (fixed model, admin server key).

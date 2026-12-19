@@ -16,7 +16,8 @@ from domain.rules import TOPICS
 from infrastructure import file_extraction, pdf_extraction
 from infrastructure import sqlite_repository as repo
 from ui.components import (SAFETY, SAFETY_SHORT, bottom_nav, device_picker, go,
-                           groq_ai_controls, groq_key, groq_panel, page_header)
+                           groq_ai_controls, groq_key, groq_model, groq_status_panel,
+                           page_header)
 
 TOPIC_QUESTIONS = {
     "Fault explanation": "What does this fault code mean? ",
@@ -219,20 +220,20 @@ def page_ask_manual():
     question = st.text_area("Your question", key="ask_question",
                             placeholder="e.g. What does fault code E42 mean?",
                             height=110)
-    # Big key + consent block directly above the Ask button — not hidden.
+    # Big consent tick-box directly above the Ask button — not hidden.
     consent = groq_ai_controls("manual", "ask")
     if st.button("🔍 Get answer", use_container_width=True, type="primary"):
         try:
             with st.spinner("Searching this model's manual…"):
                 st.session_state["ask_answer"] = use_cases.ask_manual(
                     device, question, groq_key=groq_key(),
-                    groq_model=st.session_state.get("groq_model", ""),
+                    groq_model=groq_model(),
                     consent_to_send=consent)
         except ValueError as exc:
             st.error(str(exc))
         except Exception as exc:  # e.g. Groq key/model problem: excerpts still safe
-            st.error(f"Groq did not answer ({type(exc).__name__}). Check your "
-                     "key/model, or untick the big ✅ box and use the exact text.")
+            st.error(f"Groq did not answer. {exc} Untick the big ✅ box "
+                     "to use the exact text.")
             try:
                 st.session_state["ask_answer"] = use_cases.ask_manual(
                     device, question)  # retrieval-only fallback
@@ -264,15 +265,15 @@ def _send_chat_prompt(prompt, selected_ids, consent):
             answer = file_chat.chat_with_files(
                 prompt, selected_ids, history=history[:-1],
                 groq_key=groq_key(),
-                groq_model=st.session_state.get("groq_model", ""),
+                groq_model=groq_model(),
                 consent_to_send=consent)
     except ValueError as exc:
         st.error(str(exc))
         history.pop()
         return
     except Exception as exc:  # Groq problem: fall back to exact excerpts
-        st.error(f"Groq did not answer ({type(exc).__name__}). Check your "
-                 "key/model, or untick the big ✅ box and use the exact text.")
+        st.error(f"Groq did not answer. {exc} Untick the big ✅ box "
+                 "to use the exact text.")
         try:
             answer = file_chat.chat_with_files(
                 prompt, selected_ids, history=history[:-1])
@@ -356,8 +357,8 @@ def page_chat_files():
 
     st.markdown('<p class="step-label">Step 3 — Ask in the chat</p>',
                 unsafe_allow_html=True)
-    st.write("First paste your Groq key and tick the big ✅ box just above "
-             "the chat box below, then type your prompt. Example prompts:")
+    st.write("Tick the big ✅ box just above the chat box below for an "
+             "AI answer, then type your prompt. Example prompts:")
     examples = ["Summarize this file", "What are the key points?",
                 "Find fault codes mentioned"]
     cols = st.columns(3)
@@ -380,7 +381,7 @@ def page_chat_files():
         st.session_state["file_chat_history"] = []
         st.rerun()
 
-    # Big key + consent block DIRECTLY above the chat input — not hidden.
+    # Big consent tick-box DIRECTLY above the chat input — not hidden.
     consent = groq_ai_controls("files", "chat")
     prompt = st.chat_input("Ask about your files… e.g. What does E42 mean?")
     prompt = pending or prompt
@@ -559,10 +560,9 @@ def page_maintenance():
 
 # ------------------------------------------------------------------- Settings
 def page_settings():
-    page_header("⚙️ Settings", "Your Groq key, demo data, and help.")
-    with st.expander("🔑 Free Groq AI key (your own key)",
-                     expanded=not bool(groq_key())):
-        groq_panel("settings")
+    page_header("⚙️ Settings", "AI model, demo data, and help.")
+    with st.expander("🤖 Groq AI (server key, fixed model)", expanded=True):
+        groq_status_panel()
     st.subheader("🧪 Test with demo data")
     st.write("Fictional Acme VitaMonitor demo devices and manuals, including a "
              "look-alike model. Use it to test citations. Never use demo text "
@@ -579,11 +579,12 @@ def page_settings():
         "💬 **Chat with Files** — upload PDF/TXT/MD/CSV/DOCX files, choose "
         "which ones, then ask questions in the chat. Answers cite the file "
         "and page/section.\n"
-        "4. For an AI answer: paste your free Groq key (from "
-        "[console.groq.com](https://console.groq.com)), tick the big ✅ "
-        "**Allow Groq AI answer** box just above the chat / Ask button, "
-        "check the status line says consent ON ✅, then ask. It also works "
-        "without a key (exact text only).\n\n"
+        "4. For an AI answer: tick the big ✅ **Allow Groq AI answer** "
+        "box just above the chat / Ask button, check the status line says "
+        "consent ON ✅, then ask. You do not need a key — the app uses "
+        "the admin's server key and a fixed model. If the status says "
+        "key Not set, the admin must add GROQ_API_KEY in Streamlit "
+        "Secrets and reboot; until then you get exact text only.\n\n"
         "**Login:** username is `admin`. The password is set by the person who "
         "deployed the app (`ADMIN_PASSWORD` in Streamlit secrets).\n\n"
         "**Phone or computer:** same link works on both. On a phone use the big "

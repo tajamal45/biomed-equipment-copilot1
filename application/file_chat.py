@@ -4,7 +4,7 @@
     the chosen files -> answer with citations (or plain "not found")
 
 Same safety idea as Ask Manual: no evidence = no invented answer, Groq is
-never called without evidence + consent, and a key is optional
+never called without evidence + consent, and the server key is optional
 (retrieval-only mode shows the exact excerpts).
 """
 from domain import rules
@@ -73,11 +73,11 @@ def chat_with_files(prompt, selected_file_ids, history=None, groq_key="",
         return ChatAnswer(status="not_found", question=prompt,
                           note=rules.FILE_NOT_FOUND_MESSAGE)
     if not groq_key or not consent_to_send:
-        note = rules.ai_off_note("files")
+        note = rules.ai_off_note("files", key_set=bool(groq_key))
         return ChatAnswer(status="evidence_only", question=prompt,
                           sources=sources, note=note)
     answer = answerer or groq_adapter.answer_from_files
-    ai_text = answer(groq_key, groq_model, prompt,
+    ai_text = answer(groq_key, groq_adapter.resolve_model(groq_model), prompt,
                      retrieval_index.format_evidence(sources), history)
     return ChatAnswer(status="answered", question=prompt, sources=sources,
                       ai_text=ai_text)

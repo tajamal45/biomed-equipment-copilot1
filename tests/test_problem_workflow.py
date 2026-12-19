@@ -5,6 +5,7 @@ missing source, separate ticket documentation, prescribed PM, undocumented part.
 Run: python -m unittest discover -s tests -v
 """
 import os
+import pathlib
 import sys
 import tempfile
 import unittest
@@ -17,7 +18,7 @@ from application.demo import load_demo
 from domain import rules
 from domain.models import DeviceIdentity
 from infrastructure import sqlite_repository as repo
-from infrastructure.groq_adapter import filter_chat_models
+from infrastructure import groq_adapter
 
 X100 = DeviceIdentity("Acme", "VitaMonitor X100")
 X1000 = DeviceIdentity("Acme", "VitaMonitor X1000")
@@ -78,6 +79,7 @@ class WorkflowTest(unittest.TestCase):
         seen = {}
 
         def fake_summariser(key, model, device, question, evidence):
+            seen["model"] = model
             seen["evidence"] = evidence
             return "Sensor cable not detected [DEMO, p. 12]."
 
@@ -92,6 +94,7 @@ class WorkflowTest(unittest.TestCase):
                                    consent_to_send=True,
                                    summariser=fake_summariser, db_path=self.db)
         self.assertEqual(ans.status, "answered")
+        self.assertEqual(seen["model"], "qwen/qwen3.8-27b")  # fixed model
         self.assertIn("p. 12", seen["evidence"])
         self.assertNotIn("display module", seen["evidence"])
 
@@ -148,12 +151,39 @@ class WorkflowTest(unittest.TestCase):
             file_hash_value="demo-x100-manual", db_path=self.db)
         self.assertTrue(dup)
 
-    def test_filter_chat_models(self):
-        models = filter_chat_models([
-            "llama-3.3-70b-versatile", "whisper-large-v3", "playai-tts",
-            "llama-3.1-8b-instant", "llama-guard-3-8b"])
-        self.assertEqual(models, ["llama-3.1-8b-instant",
-                                  "llama-3.3-70b-versatile"])
+    def test_fixed_model_and_admin_override(self):
+        self.assertEqual(groq_adapter.DEFAULT_MODEL, "qwen/qwen3.8-27b")
+        self.assertEqual(groq_adapter.resolve_model(""), "qwen/qwen3.8-27b")
+        self.assertEqual(groq_adapter.resolve_model(None), "qwen/qwen3.8-27b")
+        # Admin GROQ_MODEL override only (passed from server config).
+        self.assertEqual(groq_adapter.resolve_model("other/model"),
+                         "other/model")
+
+    def test_missing_server_key_retrieval_only_admin_message(self):
+        ans = use_cases.ask_manual(X100, "fault code E42", groq_key="",
+                                   consent_to_send=True, db_path=self.db)
+        self.assertEqual(ans.status, "evidence_only")
+        self.assertIn("Groq key is not set. App admin: add GROQ_API_KEY "
+                      "in Streamlit Secrets, then reboot.", ans.note)
+
+    def test_no_byok_ui_strings(self):
+        import glob
+        ui_text = ""
+        for path in glob.glob(os.path.join(
+                os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                "ui", "*.py")):
+            ui_text += pathlib.Path(path).read_text()
+        for banned in ("Load models from my key", "Paste your free Groq key",
+                       "Pick a Groq model", "Groq API key",
+                       "Remove my key", "groq_panel"):
+            self.assertNotIn(banned, ui_text)
+
+    def test_qwen_reasoning_stripped_from_answer(self):
+        class Msg: content = "<think>secret reasoning</think>Answer [x, p. 1]."
+        class Choice: message = Msg()
+        class Completion: choices = [Choice()]
+        self.assertEqual(groq_adapter._extract_text(Completion()),
+                         "Answer [x, p. 1].")
 
     def test_topics_match_problem_statement(self):
         self.assertEqual(rules.TOPICS, ["Fault explanation",

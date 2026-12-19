@@ -91,104 +91,63 @@ def device_picker(key_prefix, label="Choose the exact device (manufacturer + mod
 
 
 def groq_key():
-    """User's own key (session only) first, optional server secret as fallback."""
-    return st.session_state.get("groq_key", "").strip() or secret("GROQ_API_KEY")
+    """Server-side key only: Streamlit Secrets or env, set by the admin.
+
+    Users never paste a key. The value is never displayed."""
+    return secret("GROQ_API_KEY").strip()
 
 
-def groq_panel(key_prefix):
-    """BYOK Groq key + load-models picker. Key lives only in this session."""
-    st.markdown("**🔑 Your free Groq key**")
-    st.write("Get a free key at **console.groq.com → API Keys**, then paste it here. "
-             "It stays only in this browser session — never saved or sent to GitHub.")
-    if st.session_state.get("groq_key", "").strip():
-        st.success("✅ Your Groq key is added for this session.")
-    st.text_input("Groq API key", type="password", key="groq_key",
-                  placeholder="Paste your free Groq key here")
-    col1, col2 = st.columns(2)
-    with col1:
-        if st.button("📋 Load models from my key", key=f"{key_prefix}_load",
-                     use_container_width=True):
-            key = st.session_state.get("groq_key", "").strip()
-            if not key:
-                st.error("Paste your Groq key first.")
-            else:
-                try:
-                    models = groq_adapter.list_models(key)
-                    if models:
-                        st.session_state["groq_models"] = models
-                        st.success(f"Found {len(models)} chat models for your key. "
-                                   "Pick one below.")
-                    else:
-                        st.warning("No chat models found for this key. "
-                                   "Type a model name manually below.")
-                except Exception as exc:
-                    st.session_state.pop("groq_models", None)
-                    st.error("Could not load models. Check the key is correct and "
-                             f"not expired. ({type(exc).__name__})")
+def groq_model():
+    """Fixed model. Admin may override via GROQ_MODEL secret/env only."""
+    return groq_adapter.resolve_model(secret("GROQ_MODEL"))
 
-    def _remove_key():
-        st.session_state["groq_key"] = ""
-        st.session_state.pop("groq_models", None)
 
-    with col2:
-        st.button("🗑️ Remove my key", key=f"{key_prefix}_remove",
-                  use_container_width=True, on_click=_remove_key)
-
-    models = st.session_state.get("groq_models", [])
-    manual = st.checkbox("Type model name manually", key=f"{key_prefix}_manual")
-    if manual or not models:
-        st.session_state.setdefault("groq_model", groq_adapter.DEFAULT_MODEL)
-        st.text_input("Groq model name", key="groq_model")
-        if not models:
-            st.caption(f"Default model: `{groq_adapter.DEFAULT_MODEL}`. Or paste your "
-                       "key and tap **Load models from my key** to pick from a list.")
+def groq_status_panel():
+    """Settings view: model + key status (never the key value)."""
+    st.markdown(f"**🤖 AI model:** `{groq_model()}` (fixed)")
+    if groq_key():
+        st.success("✅ Groq key is set on the server. Tick the big ✅ box "
+                   "above the chat / Ask button to get AI answers.")
     else:
-        if st.session_state.get("groq_model") not in models:
-            st.session_state["groq_model"] = (
-                groq_adapter.DEFAULT_MODEL
-                if groq_adapter.DEFAULT_MODEL in models else models[0])
-        st.selectbox("Pick a Groq model", models, key="groq_model")
+        st.warning(f"⚠️ {rules.ADMIN_KEY_MESSAGE}")
+        st.write("In Streamlit Cloud: **App settings → Secrets**, add "
+                 "`GROQ_API_KEY` with a NEW key from console.groq.com, "
+                 "save, then reboot the app. Never put the key in GitHub "
+                 "or in chat. Until then the app shows exact text only.")
+    st.caption("AI usage counts against the app admin's Groq account for "
+               "everyone who uses this app. The login protects it — do "
+               "not share the password widely.")
 
 
 def groq_ai_controls(kind, key_prefix):
-    """Big, impossible-to-miss Groq key + consent block.
+    """Big consent tick-box + status, directly above chat / Ask button.
 
-    Rendered directly above the chat input / Ask button. Consent is one
-    shared session choice ("groq_consent") for Ask Manual + Chat with
-    Files, remembered across pages/reruns, and NEVER pre-ticked: nothing
-    is sent to Groq unless the user ticks it AND a key is set.
-    Returns the consent bool.
+    No BYOK: no key field, no model picker. Consent is one shared session
+    choice ("groq_consent"), remembered across pages, NEVER pre-ticked:
+    nothing is sent to Groq unless the user ticks it AND the server key
+    is set. Returns the consent bool.
     """
-    # Migrate the old per-page chat consent key, if it was ever ticked.
     if "groq_consent" not in st.session_state and "chat_consent" in st.session_state:
         st.session_state["groq_consent"] = bool(st.session_state["chat_consent"])
+    # Drop any old BYOK session values so they can never be used.
+    for stale in ("groq_key", "groq_models", "groq_model"):
+        st.session_state.pop(stale, None)
     what = "file" if kind == "files" else "manual"
+    key_set = bool(groq_key())
     with st.container(border=True):
         st.markdown("### 🤖 Groq AI answer (optional)")
-        st.write("**Want an AI-written answer?** 1) Paste your free Groq key. "
-                 "2) Tick the big ✅ box below. 3) Ask your question. "
-                 "Without both, you still get the exact text — and nothing "
-                 "is sent to Groq.")
-        if groq_key():
-            st.success("✅ Groq key is added. Now tick the big box below, then ask.")
-            with st.expander("🔑 Change Groq key / model"):
-                groq_panel(key_prefix)
-        else:
-            st.info("🔑 **No Groq key yet.** Get a free key at "
-                    "[console.groq.com](https://console.groq.com) → API Keys, "
-                    "then paste it here. Chat still works without a key in "
-                    "exact-text mode.")
-            groq_panel(key_prefix)
+        st.write("**Want an AI-written answer?** Tick the big ✅ box "
+                 "below, then ask. Without the tick you still get the "
+                 "exact text — and nothing is sent to Groq.")
         consent = st.checkbox(
             f"✅ Allow Groq AI answer — send matching {what} text to Groq",
             key="groq_consent",
-            help="Tick this + paste your free Groq key = AI answer. "
-                 "Untick = only exact file text, nothing sent.")
-        st.caption("Tick this + paste your free Groq key = AI answer. "
-                   "Untick = only exact text, nothing sent.")
-        model = st.session_state.get("groq_model") or groq_adapter.DEFAULT_MODEL
-        st.markdown(f"**{rules.ai_status_text(bool(groq_key()), consent, model)}**")
-        warning = rules.ai_warning_text(bool(groq_key()), consent)
+            help="Tick this = AI answer from the matching text, with "
+                 "citations. Untick = only exact text, nothing sent.")
+        st.caption("Tick this = AI answer. Untick = only exact text, "
+                   "nothing sent.")
+        st.markdown(f"**{rules.ai_status_text(key_set, consent, groq_model())}**")
+        warning = rules.ai_warning_text(key_set, consent)
         if warning:
             st.warning(warning)
         else:

@@ -66,11 +66,11 @@ def ask_manual(device, question, groq_key="", groq_model="",
         return Answer(status="not_found", device=device, question=question,
                       note=rules.NOT_FOUND_MESSAGE)
     if not groq_key or not consent_to_send:
-        note = rules.ai_off_note("manual")
+        note = rules.ai_off_note("manual", key_set=bool(groq_key))
         return Answer(status="evidence_only", device=device, question=question,
                       sources=sources, note=note)
     summarise = summariser or groq_adapter.summarise_evidence
-    ai_text = summarise(groq_key, groq_model, device, question,
+    ai_text = summarise(groq_key, groq_adapter.resolve_model(groq_model), device, question,
                         retrieval_index.format_evidence(sources))
     return Answer(status="answered", device=device, question=question,
                   sources=sources, ai_text=ai_text)

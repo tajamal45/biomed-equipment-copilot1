@@ -1,14 +1,18 @@
-"""Groq adapter (free tier, BYOK).
+"""Groq adapter — server-side key, fixed model.
 
-Groq's only job here: summarise evidence already retrieved from the exact
-model's manual. It never searches, never sees other models, and is never
-called without evidence + user consent (enforced in application.ask_manual).
-The user's key is passed per call; never stored, logged, or written anywhere.
+The app admin sets GROQ_API_KEY in Streamlit Secrets (or the GROQ_API_KEY
+environment variable). Users never paste a key and never pick a model:
+the model is fixed to DEFAULT_MODEL unless the admin overrides it with a
+GROQ_MODEL secret/env var. The key is passed per call from server config;
+it is never shown in the UI, stored in the database, logged, or committed.
+
+Groq's only job: summarise evidence already retrieved (exact-model manual
+or chosen uploaded files). It never searches and is never called without
+evidence + explicit user consent (enforced in the application layer).
 """
+import re
 
-DEFAULT_MODEL = "llama-3.3-70b-versatile"
-NON_CHAT_HINTS = ("whisper", "tts", "speech", "audio", "embedding", "guard",
-                  "moderation", "vision-only", "playai")
+DEFAULT_MODEL = "qwen/qwen3.8-27b"
 
 SYSTEM_PROMPT = """You are BioMed Equipment Copilot, a documentation-retrieval assistant
 for trained hospital biomedical engineering personnel.
@@ -22,39 +26,7 @@ Rules you must follow:
 - If the excerpts do not answer the question, say clearly they are insufficient.
 - This is not a repair authorization. End with a short reminder to follow the
   manufacturer manual and hospital procedures, verified by a qualified person.
-- Keep the answer short, plain, and structured."""
-
-
-def filter_chat_models(model_ids):
-    return sorted({str(m) for m in (model_ids or [])
-                   if not any(h in str(m).lower() for h in NON_CHAT_HINTS)})
-
-
-def list_models(api_key):
-    """Chat models available to this key. Raises on a bad key."""
-    from groq import Groq
-    response = Groq(api_key=api_key).models.list()
-    ids = [getattr(m, "id", None) or (m.get("id") if isinstance(m, dict) else None)
-           for m in getattr(response, "data", [])]
-    return filter_chat_models([i for i in ids if i])
-
-
-def summarise_evidence(api_key, model, device, question, evidence_text):
-    """AI summary of retrieved evidence only. Returns text with citations."""
-    from groq import Groq
-    completion = Groq(api_key=api_key).chat.completions.create(
-        model=model or DEFAULT_MODEL,
-        messages=[
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content":
-                f"Exact device: {device.manufacturer} {device.model}\n\n"
-                f"Manual excerpts (only source you may use):\n{evidence_text}\n\n"
-                f"Question: {question}"},
-        ],
-        temperature=0.1,
-    )
-    return completion.choices[0].message.content
-
+- Keep the answer short, plain, and structured. Do not show your reasoning."""
 
 FILE_CHAT_SYSTEM_PROMPT = """You are BioMed Equipment Copilot, helping trained hospital
 biomedical engineering personnel understand files they uploaded.
@@ -69,12 +41,65 @@ Rules you must follow:
 - Use the conversation only to understand follow-up prompts; facts must
   still come from the excerpts.
 - This is document question-answering, not clinical advice and not a repair
-  authorization. Keep the answer short, plain, and structured."""
+  authorization. Keep the answer short, plain, and structured.
+- Do not show your reasoning."""
+
+
+def resolve_model(model=""):
+    """Admin override (GROQ_MODEL secret/env, passed in by the UI layer)
+    or the fixed default model. Users cannot choose a model."""
+    return (model or "").strip() or DEFAULT_MODEL
+
+
+def _extract_text(completion):
+    """Clean answer text from a Groq completion.
+
+    Qwen reasoning models may return a separate `reasoning` field and/or
+    <think>...</think> blocks in content — strip both so users only see
+    the final answer. Never include the API key in any error/text.
+    """
+    try:
+        message = completion.choices[0].message
+    except Exception:
+        return ""
+    content = getattr(message, "content", "") or ""
+    content = re.sub(r"<think>.*?</think>", "", content, flags=re.S | re.I)
+    content = re.sub(r"^\s*</think>", "", content, flags=re.I)
+    return content.strip()
+
+
+def _call(api_key, model, messages):
+    from groq import Groq
+    try:
+        completion = Groq(api_key=api_key).chat.completions.create(
+            model=resolve_model(model), messages=messages,
+            temperature=0.7, max_tokens=1024)
+    except Exception as exc:
+        # Plain summary only — never echo the key or request headers.
+        raise RuntimeError(
+            f"Groq request failed ({type(exc).__name__}). The admin key or "
+            f"model ({resolve_model(model)}) may be invalid, or the Groq "
+            "rate limit / quota was reached. Check the Groq console.") from None
+    text = _extract_text(completion)
+    if not text:
+        raise RuntimeError("Groq returned an empty answer. Try again, or "
+                           "use the exact text below.")
+    return text
+
+
+def summarise_evidence(api_key, model, device, question, evidence_text):
+    """AI summary of retrieved evidence only. Returns text with citations."""
+    return _call(api_key, model, [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content":
+            f"Exact device: {device.manufacturer} {device.model}\n\n"
+            f"Manual excerpts (only source you may use):\n{evidence_text}\n\n"
+            f"Question: {question}"},
+    ])
 
 
 def answer_from_files(api_key, model, question, evidence_text, history=None):
     """AI answer from retrieved file excerpts only (+ chat context)."""
-    from groq import Groq
     messages = [{"role": "system", "content": FILE_CHAT_SYSTEM_PROMPT}]
     for turn in (history or [])[-6:]:  # recent context for follow-ups
         role = turn.get("role")
@@ -84,6 +109,4 @@ def answer_from_files(api_key, model, question, evidence_text, history=None):
     messages.append({"role": "user", "content":
         f"File excerpts (only source you may use):\n{evidence_text}\n\n"
         f"Prompt: {question}"})
-    completion = Groq(api_key=api_key).chat.completions.create(
-        model=model or DEFAULT_MODEL, messages=messages, temperature=0.1)
-    return completion.choices[0].message.content
+    return _call(api_key, model, messages)
