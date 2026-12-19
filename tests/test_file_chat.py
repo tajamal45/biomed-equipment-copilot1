@@ -121,7 +121,7 @@ class FileChatTest(unittest.TestCase):
         called = []
         ans = file_chat.chat_with_files(
             "What is the helicopter landing pad weight limit?", [guide_id],
-            groq_key="fake", consent_to_send=True,
+            groq_key="fake",
             answerer=lambda *a: called.append(a) or "invented",
             db_path=self.db)
         self.assertEqual(ans.status, "not_found")
@@ -129,7 +129,7 @@ class FileChatTest(unittest.TestCase):
         self.assertEqual(ans.ai_text, "")
         self.assertEqual(called, [])  # Groq never called without evidence
 
-    def test_groq_only_with_consent_and_cited_evidence(self):
+    def test_groq_auto_on_with_server_key_and_cited_evidence(self):
         guide_id, _, _ = self.upload()
         seen = {}
 
@@ -138,18 +138,18 @@ class FileChatTest(unittest.TestCase):
             seen["evidence"] = evidence
             return "Sensor cable not detected [pump-guide.md, section: Pump Guide]."
 
+        # No server key -> exact text only, answerer not called.
         ans = file_chat.chat_with_files(
-            "fault code E42", [guide_id], groq_key="fake",
-            consent_to_send=False, answerer=fake_answerer, db_path=self.db)
+            "fault code E42", [guide_id], groq_key="",
+            answerer=fake_answerer, db_path=self.db)
         self.assertEqual(ans.status, "evidence_only")
         self.assertNotIn("evidence", seen)
-        # Plain instruction, not the old confusing wording.
-        self.assertIn("AI is OFF because the tick-box is off", ans.note)
-        self.assertIn("big ✅ box above the chat", ans.note)
-        self.assertNotIn("Nothing was sent to Groq (box not ticked)", ans.note)
+        self.assertIn("AI is OFF", ans.note)
+        self.assertIn("add GROQ_API_KEY in Streamlit Secrets", ans.note)
+        # Server key set -> AI automatic, no tick-box.
         ans = file_chat.chat_with_files(
             "fault code E42", [guide_id], groq_key="fake",
-            consent_to_send=True, answerer=fake_answerer, db_path=self.db)
+            answerer=fake_answerer, db_path=self.db)
         self.assertEqual(ans.status, "answered")
         self.assertEqual(seen["model"], "qwen/qwen3.8-27b")
         self.assertIn("pump-guide.md", seen["evidence"])
@@ -204,7 +204,7 @@ class MissingServerKeyTest(unittest.TestCase):
             guide_id, _, _ = case.upload()
             ans = file_chat.chat_with_files(
                 "fault code E42", [guide_id], groq_key="",
-                consent_to_send=True, db_path=case.db)
+                db_path=case.db)
             self.assertEqual(ans.status, "evidence_only")
             self.assertIn("Groq key is not set. App admin: add "
                           "GROQ_API_KEY in Streamlit Secrets, then reboot.",
@@ -214,33 +214,23 @@ class MissingServerKeyTest(unittest.TestCase):
             case.tearDown()
 
 
-class GroqConsentUxTest(unittest.TestCase):
-    """Status line + warning shown above the chat / Ask button."""
+class GroqAutoAiUxTest(unittest.TestCase):
+    """Small status line; AI automatic, no tick-box."""
 
-    def test_status_line_all_states(self):
+    def test_status_line_on_off(self):
         self.assertEqual(
-            rules.ai_status_text(True, True, "qwen/qwen3.8-27b"),
-            "Model: qwen/qwen3.8-27b · Groq key: Set ✅ · "
-            "AI consent: ON ✅")
+            rules.ai_status_text(True, "qwen/qwen3.8-27b"),
+            "🤖 AI: ON · qwen/qwen3.8-27b")
         self.assertEqual(
-            rules.ai_status_text(False, False, "qwen/qwen3.8-27b"),
-            "Model: qwen/qwen3.8-27b · Groq key: Not set ❌ · "
-            "AI consent: OFF ❌")
+            rules.ai_status_text(False, "qwen/qwen3.8-27b"),
+            "🤖 AI: OFF — admin add GROQ_API_KEY in Streamlit Secrets, "
+            "then reboot")
 
-    def test_warning_when_key_set_but_box_off(self):
-        self.assertEqual(
-            rules.ai_warning_text(True, False),
-            "⚠️ AI is OFF because the tick-box is off. Tick it, then ask.")
-        self.assertIsNone(rules.ai_warning_text(True, True))
-        self.assertIn("add GROQ_API_KEY in Streamlit Secrets",
-                      rules.ai_warning_text(False, True))
-        self.assertIn("AI is OFF", rules.ai_warning_text(False, False))
-
-    def test_ai_off_notes_instruct_user(self):
-        self.assertIn("big ✅ box above the chat", rules.ai_off_note("files"))
+    def test_ai_off_notes(self):
         self.assertIn("exact text from your files", rules.ai_off_note("files"))
-        self.assertIn("big ✅ box above the Ask button",
-                      rules.ai_off_note("manual"))
+        self.assertIn("exact text from the manual", rules.ai_off_note("manual"))
+        self.assertIn("add GROQ_API_KEY in Streamlit Secrets",
+                      rules.ai_off_note("files"))
 
 
 if __name__ == "__main__":

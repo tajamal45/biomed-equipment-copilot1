@@ -54,7 +54,7 @@ Supporting modules (not the centre): documented **Parts**, staff-set
 flow over files the user uploads and chooses (PDF/TXT/MD/CSV/DOCX). It does
 not replace Ask Manual's exact-model safety scope; it reuses the same
 evidence-first gates (chosen-files-only retrieval, citations, no evidence =
-no AI call, consent + server key). See *Chat-with-Files data flow* below.
+no AI call; AI automatic with server key). See *Chat-with-Files data flow* below.
 
 ## Diagram
 
@@ -84,7 +84,7 @@ flowchart TD
     UC --> REPO
     UC --> PDF
     UC --> IDX
-    UC -->|"only with evidence + consent + server key"| GROQ
+    UC -->|"only with evidence + server key (AI automatic)"| GROQ
 ```
 
 Dependency rule: `ui → application → domain`, and `application → infrastructure`.
@@ -114,7 +114,7 @@ ui/
   pages.py                          Start, Devices, Manuals, Ask Manual,
                                     Chat with Files, Tickets, Parts,
                                     Maintenance, Settings
-  components.py                     Page header, device picker, consent/status
+  components.py                     Page header, device picker, small AI status line
   styles.py                         Responsive CSS (mobile single-column,
                                     big tap targets; PC sidebar + wide layout)
 tests/test_problem_workflow.py      Domain/workflow tests (12)
@@ -149,16 +149,17 @@ they contain no SQL, retrieval, or safety logic.
    message and offers no search. *(Gate: no model = no answer.)*
 2. **Step 2 — What do you need to find?** Topic button (fault / inspection /
    accessory / service) or free-text question. Optional: paste own free
-   tick the big consent box to send excerpts to Groq (fixed model
-   qwen/qwen3.8-27b, admin server key — users never paste a key).
+   AI answers automatically when the admin server key is set (fixed
+   model qwen/qwen3.8-27b — users never paste a key, no tick-box; a
+   small status line + caption say matching text is sent to Groq).
 3. `ask_manual` loads page chunks **only** for that exact manufacturer+model
    (SQL filter), then `retrieval_index.find_evidence` scores them.
    - No manual for the model → `no_manual`: "upload it first".
    - Weak/no evidence → `not_found`: "Not found in this manual…" —
      Groq is **not** called, nothing is invented.
-   - Evidence, no key or no consent → `evidence_only`: verbatim excerpts
+   - Evidence, no server key → `evidence_only`: verbatim excerpts
      with citations (retrieval-only mode).
-   - Evidence + key + consent → `answered`: Groq summarises *only* those
+   - Evidence + server key → `answered`: Groq summarises *only* those
      excerpts; the excerpts and citations are shown under the answer.
 4. **Step 3 — Check the source, then capture it.** User opens the citation
    expanders, verifies the page, then taps **Make a ticket from this**:
@@ -184,8 +185,8 @@ they contain no SQL, retrieval, or safety logic.
    across the chosen files; plain limit: not every word of a very long file).
    Same gates as Ask Manual: no chosen files → plain message; weak/no
    evidence → "I could not find that in your uploaded files", Groq not
-   called; evidence + no key/consent → verbatim excerpts; evidence + key +
-   consent → Groq answers only from excerpts, citations mandatory, source
+   called; evidence + no server key → verbatim excerpts; evidence + key →
+   Groq answers only from excerpts, citations mandatory, source
    expanders shown. Page warns: no patient-identifiable/confidential files;
    document Q&A is not clinical advice or repair authorization.
 
@@ -200,22 +201,32 @@ they contain no SQL, retrieval, or safety logic.
    summariser is not called).
 4. **Citations mandatory** — answers always render their `SourceReference`s;
    `capture_source` refuses an answer without manual+page sources.
-5. **Consent + server key (no BYOK)** — excerpts leave the app only if
-   the user ticked the big ✅ "Allow Groq AI answer" box (directly above
-   the chat input / Ask button, never pre-ticked, shared session choice
-   across both pages, plain model/key/consent status line) AND the admin
-   set `GROQ_API_KEY` in Streamlit Secrets/env. Model is fixed to
-   `qwen/qwen3.8-27b` (admin `GROQ_MODEL` override only). Users never
+5. **Server key = AI ON (no BYOK, no tick-box)** — the admin setting
+   `GROQ_API_KEY` in Streamlit Secrets/env turns AI on automatically for
+   everyone; there is no consent checkbox. A small status line
+   (`🤖 AI: ON · qwen/qwen3.8-27b`, or OFF + admin instruction) and a
+   caption (matching text is sent to Groq; do not upload confidential/
+   patient files) sit above the chat input / Ask button. Model is fixed
+   to `qwen/qwen3.8-27b` (admin `GROQ_MODEL` override only). Users never
    paste a key or pick a model; the key value is never displayed, stored
    in the DB, logged, or committed. Secret lookup is robust
    (`infrastructure/server_config.py`: exact name, case-insensitive,
    `GROQ_KEY` alias, nested `[groq] api_key`, quotes/whitespace cleaned,
-   placeholders = not set; env fallback). Missing key → exact-text mode
-   plus an in-app red fix box (exact Secrets TOML, Save → Reboot, common
-   mistakes checklist) on both AI pages and in Settings, and a
+   placeholders = not set; env fallback). Missing key → exact-text mode;
+   full Secrets TOML setup steps (Save → Reboot, common mistakes) and the
    **Test Groq connection** button (tiny ping, no file text, plain
-   invalid-key/model/rate-limit errors, key never echoed). Usage counts
-   against the admin's Groq account.
+   invalid-key/model/rate-limit errors, key never echoed) live in
+   Settings only. Usage counts against the admin's Groq account.
+   **Starts-and-stops fix** (`infrastructure/groq_adapter.py`): Qwen is a
+   reasoning model, so requests set `reasoning_effort="none"` (instruct
+   mode — no reasoning tokens eating the budget), temperature 0.7,
+   top_p 0.8, `max_completion_tokens=4096` (was 1024), 60s client
+   timeout, parameter-name fallback (`max_tokens`, drop reasoning/top_p)
+   if an SDK/model rejects a parameter, one retry on empty/think-only
+   answers and on transient 429/5xx/timeout, and auto-continue-once
+   (append) when `finish_reason="length"`. The UI shows an
+   "AI is answering…" spinner and chat errors flash via session state so
+   the post-send rerun cannot wipe them.
 6. **Documented parts only** — manual + page required to save a part.
 7. **Staff-set PM only** — missing due date is an error; no interval logic.
 8. **Scope honesty** — "not a medical device / not repair authorization"
@@ -230,7 +241,7 @@ GitHub repo (tajamal45/biomed-equipment-copilot1, public)
 Streamlit Community Cloud ── main file: app.py
         │  Secrets: ADMIN_PASSWORD + GROQ_API_KEY (new key)
         ▼
-Users sign in as admin ──► tick ✅ consent ──► Groq qwen/qwen3.8-27b
+Users sign in as admin ──► ask (AI automatic) ──► Groq qwen/qwen3.8-27b
 ```
 
 - Dependencies are only `streamlit`, `groq`, `PyMuPDF`; storage is stdlib
@@ -254,7 +265,7 @@ Users sign in as admin ──► tick ✅ consent ──► Groq qwen/qwen3.8-27
 - No RBAC / multi-role user system — one prototype `admin` login only.
 - No second AI provider (no Gemini), no BYOK/model picker: Groq with a
   fixed model + admin server key only, plus retrieval-only mode when the
-  key is not set or consent is off.
+  key is not set.
 - No inventory/asset management beyond the device identity needed to scope
   manuals (no purchasing, depreciation, location tracking workflows).
 - No prescribed PM intervals, part substitutions, or generated part numbers.

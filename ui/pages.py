@@ -16,7 +16,7 @@ from domain.rules import TOPICS
 from infrastructure import file_extraction, pdf_extraction
 from infrastructure import sqlite_repository as repo
 from ui.components import (SAFETY, SAFETY_SHORT, bottom_nav, device_picker, go,
-                           groq_ai_controls, groq_key, groq_model, groq_status_panel,
+                           groq_ai_status, groq_key, groq_model, groq_status_panel,
                            page_header)
 
 TOPIC_QUESTIONS = {
@@ -220,20 +220,20 @@ def page_ask_manual():
     question = st.text_area("Your question", key="ask_question",
                             placeholder="e.g. What does fault code E42 mean?",
                             height=110)
-    # Big consent tick-box directly above the Ask button — not hidden.
-    consent = groq_ai_controls("manual", "ask")
+    groq_ai_status("manual")  # small status line; AI is automatic
     if st.button("🔍 Get answer", use_container_width=True, type="primary"):
         try:
-            with st.spinner("Searching this model's manual…"):
+            spinner = ("AI is answering…" if groq_key()
+                       else "Searching this model's manual…")
+            with st.spinner(spinner):
                 st.session_state["ask_answer"] = use_cases.ask_manual(
                     device, question, groq_key=groq_key(),
-                    groq_model=groq_model(),
-                    consent_to_send=consent)
+                    groq_model=groq_model())
         except ValueError as exc:
             st.error(str(exc))
         except Exception as exc:  # e.g. Groq key/model problem: excerpts still safe
-            st.error(f"Groq did not answer. {exc} Untick the big ✅ box "
-                     "to use the exact text.")
+            st.error(f"Groq did not answer. {exc} "
+                     "Here is the exact text instead.")
             try:
                 st.session_state["ask_answer"] = use_cases.ask_manual(
                     device, question)  # retrieval-only fallback
@@ -257,23 +257,25 @@ def _render_chat_answer(entry):
             st.text(source["text"])  # verbatim, not rendered as markdown
 
 
-def _send_chat_prompt(prompt, selected_ids, consent):
+def _send_chat_prompt(prompt, selected_ids):
     history = st.session_state.get("file_chat_history", [])
     history.append({"role": "user", "content": prompt})
     try:
-        with st.spinner("Searching your chosen files…"):
+        spinner = ("AI is answering…" if groq_key()
+                   else "Searching your chosen files…")
+        with st.spinner(spinner):
             answer = file_chat.chat_with_files(
                 prompt, selected_ids, history=history[:-1],
                 groq_key=groq_key(),
-                groq_model=groq_model(),
-                consent_to_send=consent)
+                groq_model=groq_model())
     except ValueError as exc:
-        st.error(str(exc))
+        # Flash via session: the caller reruns, which would wipe st.error.
+        st.session_state["chat_flash_error"] = str(exc)
         history.pop()
         return
     except Exception as exc:  # Groq problem: fall back to exact excerpts
-        st.error(f"Groq did not answer. {exc} Untick the big ✅ box "
-                 "to use the exact text.")
+        st.session_state["chat_flash_error"] = (
+            f"Groq did not answer. {exc} Here is the exact text instead.")
         try:
             answer = file_chat.chat_with_files(
                 prompt, selected_ids, history=history[:-1])
@@ -303,25 +305,38 @@ def page_chat_files():
     uploaded = st.file_uploader(
         "Choose files", type=file_extraction.SUPPORTED_TYPES,
         accept_multiple_files=True, key="chat_file_uploader")
+    flash = st.session_state.pop("chat_upload_flash", None)
+    if flash:
+        for kind, message in flash:
+            getattr(st, kind)(message)
     if st.button("⬆️ Upload and read files", type="primary",
                  use_container_width=True, key="chat_upload_btn"):
         if not uploaded:
             st.error("Choose at least one file first.")
-        for item in uploaded or []:
-            try:
-                _, duplicate, chunks = file_chat.upload_chat_file(
-                    item.getvalue(), item.name)
-                if duplicate:
-                    st.warning(f"'{item.name}' was already uploaded. "
-                               "Nothing new was saved.")
-                else:
-                    st.success(f"Saved '{item.name}' ({chunks} searchable parts).")
-            except (file_extraction.UnsupportedFile,
-                    file_extraction.NoReadableText, ValueError) as exc:
-                st.error(str(exc))
-            except Exception as exc:
-                st.error(f"Could not read '{item.name}'. ({type(exc).__name__})")
-        st.rerun()
+        else:
+            messages = []
+            for item in uploaded:
+                try:
+                    _, duplicate, chunks = file_chat.upload_chat_file(
+                        item.getvalue(), item.name)
+                    if duplicate:
+                        messages.append(("warning",
+                                         f"'{item.name}' was already "
+                                         "uploaded. Nothing new was saved."))
+                    else:
+                        messages.append(("success",
+                                         f"Saved '{item.name}' ({chunks} "
+                                         "searchable parts)."))
+                except (file_extraction.UnsupportedFile,
+                        file_extraction.NoReadableText, ValueError) as exc:
+                    messages.append(("error", str(exc)))
+                except Exception as exc:
+                    messages.append(("error",
+                                     f"Could not read '{item.name}'. "
+                                     f"({type(exc).__name__})"))
+            # Flash via session so the rerun does not wipe the messages.
+            st.session_state["chat_upload_flash"] = messages
+            st.rerun()
 
     files = file_chat.list_chat_files()
     st.markdown('<p class="step-label">Step 2 — Choose which files to chat with</p>',
@@ -357,8 +372,8 @@ def page_chat_files():
 
     st.markdown('<p class="step-label">Step 3 — Ask in the chat</p>',
                 unsafe_allow_html=True)
-    st.write("Tick the big ✅ box just above the chat box below for an "
-             "AI answer, then type your prompt. Example prompts:")
+    st.write("Type your prompt below — AI answers automatically from your "
+             "chosen files. Example prompts:")
     examples = ["Summarize this file", "What are the key points?",
                 "Find fault codes mentioned"]
     cols = st.columns(3)
@@ -369,6 +384,9 @@ def page_chat_files():
                          use_container_width=True):
                 pending = example
 
+    flash_error = st.session_state.pop("chat_flash_error", None)
+    if flash_error:
+        st.error(flash_error)
     history = st.session_state.setdefault("file_chat_history", [])
     for entry in history:
         with st.chat_message(entry["role"]):
@@ -381,15 +399,14 @@ def page_chat_files():
         st.session_state["file_chat_history"] = []
         st.rerun()
 
-    # Big consent tick-box DIRECTLY above the chat input — not hidden.
-    consent = groq_ai_controls("files", "chat")
+    groq_ai_status("files")  # small status line; AI is automatic
     prompt = st.chat_input("Ask about your files… e.g. What does E42 mean?")
     prompt = pending or prompt
     if prompt:
         if not selected_ids:
             st.error("Tick at least one file in Step 2 first.")
         else:
-            _send_chat_prompt(prompt, selected_ids, consent)
+            _send_chat_prompt(prompt, selected_ids)
             st.rerun()
     bottom_nav("chat_files")
 
@@ -579,12 +596,11 @@ def page_settings():
         "💬 **Chat with Files** — upload PDF/TXT/MD/CSV/DOCX files, choose "
         "which ones, then ask questions in the chat. Answers cite the file "
         "and page/section.\n"
-        "4. For an AI answer: tick the big ✅ **Allow Groq AI answer** "
-        "box just above the chat / Ask button, check the status line says "
-        "consent ON ✅, then ask. You do not need a key — the app uses "
-        "the admin's server key and a fixed model. If the status says "
-        "key Not set, the admin must add GROQ_API_KEY in Streamlit "
-        "Secrets and reboot; until then you get exact text only.\n\n"
+        "4. AI answers are automatic — no tick-box. You do not need a "
+        "key; the app uses the admin's server key and a fixed model. If "
+        "the status says 🤖 AI: OFF, the admin must add GROQ_API_KEY in "
+        "Streamlit Secrets and reboot (steps above); until then you get "
+        "exact text only.\n\n"
         "**Login:** username is `admin`. The password is set by the person who "
         "deployed the app (`ADMIN_PASSWORD` in Streamlit secrets).\n\n"
         "**Phone or computer:** same link works on both. On a phone use the big "

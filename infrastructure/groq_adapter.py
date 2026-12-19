@@ -8,9 +8,20 @@ it is never shown in the UI, stored in the database, logged, or committed.
 
 Groq's only job: summarise evidence already retrieved (exact-model manual
 or chosen uploaded files). It never searches and is never called without
-evidence + explicit user consent (enforced in the application layer).
+evidence. There is no consent tick-box: the admin enabling the server key
+means AI is ON automatically (a small status line + caption say matching
+text is sent to Groq; do not upload confidential/patient files).
 """
+import inspect
 import re
+import time
+
+# A reasoning model with a small token budget can spend it all thinking and
+# then stop mid-answer (or return nothing). So: reasoning OFF for Qwen
+# (instruct mode), a generous completion budget, auto-continue if the
+# answer still hits the length limit, one retry on empty/transient errors.
+MAX_COMPLETION_TOKENS = 4096
+CLIENT_TIMEOUT_SECONDS = 60.0
 
 DEFAULT_MODEL = "qwen/qwen3.8-27b"
 
@@ -81,6 +92,9 @@ def plain_groq_error(exc, model=""):
         return (f"Groq model {resolve_model(model)} was not found / not "
                 "available for this key. Check the model name in the "
                 "Groq console.")
+    if "Timeout" in name or "Connect" in name or "APIConnection" in name:
+        return ("Groq took too long / connection failed. Try again in a "
+                "moment.")
     if status == 429 or "RateLimit" in name:
         return ("Groq rate limit / quota reached for this key. Wait a "
                 "little and try again, or check limits in the Groq console.")
@@ -89,21 +103,135 @@ def plain_groq_error(exc, model=""):
             "limit / quota was reached. Check the Groq console.")
 
 
-def _call(api_key, model, messages, max_tokens=1024, temperature=0.7,
-          client_factory=None):
+def _finish_reason(completion):
+    try:
+        return completion.choices[0].finish_reason or ""
+    except Exception:
+        return ""
+
+
+def _make_client(api_key, client_factory=None):
     if client_factory is None:
         from groq import Groq
-        client_factory = lambda key: Groq(api_key=key)  # noqa: E731
+        # Own retry logic below, so SDK retries off (no long hidden waits).
+        return Groq(api_key=api_key, timeout=CLIENT_TIMEOUT_SECONDS,
+                    max_retries=0)
     try:
-        completion = client_factory(api_key).chat.completions.create(
-            model=resolve_model(model), messages=messages,
-            temperature=temperature, max_tokens=max_tokens)
-    except Exception as exc:
-        raise RuntimeError(plain_groq_error(exc, model)) from None
-    text = _extract_text(completion)
+        params = inspect.signature(client_factory).parameters
+    except (TypeError, ValueError):
+        params = {}
+    if "timeout" in params or any(
+            p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        return client_factory(api_key, timeout=CLIENT_TIMEOUT_SECONDS)
+    return client_factory(api_key)
+
+
+def _param_variants(model, messages, max_tokens, temperature, top_p):
+    """Request shapes, best first. If an SDK/model rejects a newer
+    parameter name, fall back instead of failing the whole answer."""
+    base = {"model": resolve_model(model), "messages": messages,
+            "temperature": temperature}
+    if top_p is not None:
+        base["top_p"] = top_p
+    full = dict(base, max_completion_tokens=max_tokens)
+    if "qwen" in resolve_model(model).lower():
+        # Instruct mode: no reasoning tokens eating the answer budget.
+        full["reasoning_effort"] = "none"
+    variants = [full]
+    if "reasoning_effort" in full:
+        variants.append({k: v for k, v in full.items()
+                         if k != "reasoning_effort"})
+    variants.append(dict(base, max_tokens=max_tokens))
+    if "top_p" in base:
+        variants.append({k: v for k, v in variants[-1].items()
+                         if k != "top_p"})
+    # De-duplicate, keep order.
+    seen, out = set(), []
+    for v in variants:
+        rkey = repr(sorted((k, repr(val)) for k, val in v.items()))
+        if rkey not in seen:
+            seen.add(rkey)
+            out.append(v)
+    return out
+
+
+def _is_param_error(exc):
+    if isinstance(exc, TypeError):
+        return True
+    status = getattr(exc, "status_code", None) or getattr(
+        getattr(exc, "response", None), "status_code", None)
+    text = str(exc).lower()
+    markers = ("reasoning_effort", "max_completion_tokens", "max_tokens",
+               "top_p", "unknown parameter", "unexpected keyword",
+               "unsupported parameter", "unrecognized", "invalid parameter",
+               "extra inputs are not permitted")
+    return status == 400 and any(m in text for m in markers) or \
+        any(m in text for m in markers[:5])
+
+
+def _is_transient(exc):
+    status = getattr(exc, "status_code", None) or getattr(
+        getattr(exc, "response", None), "status_code", None)
+    name = type(exc).__name__
+    return (status == 429 or (isinstance(status, int) and status >= 500)
+            or "Timeout" in name or "Connect" in name
+            or "APIConnection" in name)
+
+
+def _request(api_key, model, messages, max_tokens, temperature, top_p,
+             client_factory=None):
+    """One logical request -> (clean_text, finish_reason).
+
+    Falls back across parameter names, retries once on transient
+    429/5xx/timeout. Raises RuntimeError with a plain message."""
+    client = _make_client(api_key, client_factory)
+    variants = _param_variants(model, messages, max_tokens, temperature,
+                               top_p)
+    transient_retried = False
+    index = 0
+    while True:
+        try:
+            completion = client.chat.completions.create(**variants[index])
+            return _extract_text(completion), _finish_reason(completion)
+        except Exception as exc:
+            if _is_param_error(exc) and index < len(variants) - 1:
+                index += 1
+                continue
+            if _is_transient(exc) and not transient_retried:
+                transient_retried = True
+                time.sleep(1.0)
+                continue
+            raise RuntimeError(plain_groq_error(exc, model)) from None
+
+
+def _call(api_key, model, messages, max_tokens=MAX_COMPLETION_TOKENS,
+          temperature=0.7, top_p=0.8, client_factory=None):
+    text, finish = _request(api_key, model, messages, max_tokens,
+                            temperature, top_p, client_factory)
+    if not text:
+        # Empty / think-only answer: retry once before giving up.
+        text, finish = _request(api_key, model, messages, max_tokens,
+                                temperature, top_p, client_factory)
     if not text:
         raise RuntimeError("Groq returned an empty answer. Try again, or "
                            "use the exact text below.")
+    if finish == "length":
+        # Answer stopped at the token limit: continue it once, append.
+        continuation_messages = list(messages) + [
+            {"role": "assistant", "content": text},
+            {"role": "user", "content":
+                "Continue exactly from where you stopped. Do not repeat "
+                "anything. Keep the same citations and finish the answer."},
+        ]
+        try:
+            more, _ = _request(api_key, model, continuation_messages,
+                               max_tokens, temperature, top_p,
+                               client_factory)
+        except RuntimeError:
+            more = ""  # keep the partial answer rather than losing it
+        if more:
+            joiner = "" if text.endswith(("-", "(")) else " "
+            text = text + joiner + more
     return text
 
 
@@ -116,14 +244,16 @@ def test_connection(api_key, model="", client_factory=None):
     try:
         _call(api_key, model,
               [{"role": "user", "content": "Reply with the word OK."}],
-              max_tokens=16, temperature=0, client_factory=client_factory)
+              max_tokens=16, temperature=0, top_p=None,
+              client_factory=client_factory)
     except RuntimeError as exc:
         return False, f"❌ Groq test failed. {exc}"
     return True, (f"✅ Groq working — model {resolve_model(model)} "
-                  "answered the test. Tick the big ✅ box and ask.")
+                  "answered the test. AI is ON automatically — just ask.")
 
 
-def summarise_evidence(api_key, model, device, question, evidence_text):
+def summarise_evidence(api_key, model, device, question, evidence_text,
+                       client_factory=None):
     """AI summary of retrieved evidence only. Returns text with citations."""
     return _call(api_key, model, [
         {"role": "system", "content": SYSTEM_PROMPT},
@@ -131,10 +261,11 @@ def summarise_evidence(api_key, model, device, question, evidence_text):
             f"Exact device: {device.manufacturer} {device.model}\n\n"
             f"Manual excerpts (only source you may use):\n{evidence_text}\n\n"
             f"Question: {question}"},
-    ])
+    ], client_factory=client_factory)
 
 
-def answer_from_files(api_key, model, question, evidence_text, history=None):
+def answer_from_files(api_key, model, question, evidence_text, history=None,
+                      client_factory=None):
     """AI answer from retrieved file excerpts only (+ chat context)."""
     messages = [{"role": "system", "content": FILE_CHAT_SYSTEM_PROMPT}]
     for turn in (history or [])[-6:]:  # recent context for follow-ups
@@ -145,4 +276,4 @@ def answer_from_files(api_key, model, question, evidence_text, history=None):
     messages.append({"role": "user", "content":
         f"File excerpts (only source you may use):\n{evidence_text}\n\n"
         f"Prompt: {question}"})
-    return _call(api_key, model, messages)
+    return _call(api_key, model, messages, client_factory=client_factory)

@@ -99,9 +99,10 @@ def is_summary_prompt(prompt):
     return any(h in text for h in SUMMARY_HINTS)
 
 
-# --- Groq consent UX: plain status, never pre-ticked --------------------------
-# No BYOK: the key is server-side (Streamlit Secrets / env, admin only) and
-# the model is fixed. Users only tick consent before excerpts are sent.
+# --- Groq AI status: automatic, no tick-box ---------------------------------
+# No BYOK and no consent box: the key is server-side (Streamlit Secrets /
+# env, admin only) and the model is fixed. Admin enabling the key = AI ON.
+# A small status line + caption tell users matching text is sent to Groq.
 ADMIN_KEY_MESSAGE = ("Groq key is not set. App admin: add GROQ_API_KEY in "
                      "Streamlit Secrets, then reboot.")
 
@@ -117,8 +118,8 @@ GROQ_FIX_STEPS = (
     "Paste the two lines below (replace the placeholder with a NEW "
     "Groq key from console.groq.com)",
     "Click Save, then Reboot the app",
-    "Come back here — the status must say Groq key: Set ✅. "
-    "Tick the big ✅ box, then ask",
+    "Come back here — the status must say 🤖 AI: ON. Then just ask "
+    "(no tick-box)",
 )
 GROQ_FIX_CHECKLIST = (
     "Name is exactly GROQ_API_KEY (capital letters)",
@@ -137,31 +138,18 @@ GROQ_FIX_LOCAL_NOTE = (
 )
 
 
-def ai_status_text(key_set, consent, model=""):
-    """One clear status line shown right above the chat / Ask button."""
-    return (f"Model: {model or 'default'} · "
-            f"Groq key: {'Set ✅' if key_set else 'Not set ❌'} · "
-            f"AI consent: {'ON ✅' if consent else 'OFF ❌'}")
+def ai_status_text(key_set, model=""):
+    """Small one-line status above the chat / Ask button. AI is automatic:
+    ON when the admin server key is set, OFF when it is not."""
+    if key_set:
+        return f"🤖 AI: ON · {model or 'default'}"
+    return ("🤖 AI: OFF — admin add GROQ_API_KEY in Streamlit Secrets, "
+            "then reboot")
 
 
-def ai_warning_text(key_set, consent):
-    """Prominent warning when AI will not run, or None when it will."""
-    if key_set and consent:
-        return None
-    if not key_set:
-        return (f"⚠️ AI is OFF. {ADMIN_KEY_MESSAGE} "
-                "Until then you get the exact text only and nothing is "
-                "sent to Groq.")
-    return "⚠️ AI is OFF because the tick-box is off. Tick it, then ask."
-
-
-def ai_off_note(source="files", key_set=True):
-    """Retrieval-only note that tells the user/admin exactly what to do."""
-    where = "the Ask button" if source == "manual" else "the chat"
+def ai_off_note(source="files", key_set=False):
+    """Exact-text note when AI cannot run (no server key)."""
     exact = ("the exact text from the manual" if source == "manual"
              else "the exact text from your files")
-    if not key_set:
-        return (f"AI is OFF. {ADMIN_KEY_MESSAGE} "
-                f"For now, here is {exact}:")
-    return (f"AI is OFF because the tick-box is off. Tick the big ✅ box "
-            f"above {where}, then ask again. For now, here is {exact}:")
+    return (f"AI is OFF. {ADMIN_KEY_MESSAGE} "
+            f"For now, here is {exact}:")

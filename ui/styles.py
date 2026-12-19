@@ -67,26 +67,6 @@ def inject_css():
         }
         [data-testid="stCheckbox"] label { min-height: 44px; align-items: center; }
         [data-testid="stCheckbox"] label p { font-size: 1rem !important; font-weight: 500; }
-        /* Groq consent: BIG yellow box, impossible to miss (shared key class) */
-        .st-key-groq_consent {
-            background: #FFF3CD; border: 3px solid #E6A700; border-radius: 16px;
-            padding: 14px 16px; margin: 0.75rem 0;
-        }
-        .st-key-groq_consent label { min-height: 64px !important; align-items: center; }
-        .st-key-groq_consent label p {
-            font-size: 1.25rem !important; font-weight: 800 !important;
-            line-height: 1.35 !important; color: #4A3600 !important;
-        }
-        .st-key-groq_consent [data-baseweb="checkbox"] > div:first-child {
-            transform: scale(1.6); margin-right: 10px; flex: 0 0 auto;
-        }
-        /* Streamlit 1.6x checkbox visual square (label's 2nd child) */
-        .st-key-groq_consent label > div:nth-child(2) {
-            width: 34px !important; height: 34px !important;
-            min-width: 34px; margin-right: 12px; flex: 0 0 auto;
-            border: 3px solid #8A6400 !important; border-radius: 8px;
-            background: #FFFFFF;
-        }
         [data-testid="stFileUploader"] button { min-height: 52px; font-size: 1rem; }
 
         /* expanders: tall, clear headers */

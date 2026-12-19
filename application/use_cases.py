@@ -40,12 +40,13 @@ def ingest_manual(pdf_bytes, filename, manufacturer, model, db_path=None):
 
 # 3) Ask the manual (the core; every safety gate) ----------------------------
 def ask_manual(device, question, groq_key="", groq_model="",
-               consent_to_send=False, summariser=None, db_path=None):
+               summariser=None, db_path=None):
     """device: DeviceIdentity or None. Returns domain Answer.
 
     Gates, in order: no exact device -> blocked; no manual for it -> no_manual;
-    weak/no evidence -> not_found (never guess); evidence + no key/consent ->
-    evidence_only; evidence + key + consent -> Groq summarises evidence only.
+    weak/no evidence -> not_found (never guess); evidence + no server key ->
+    evidence_only; evidence + server key -> Groq summarises evidence only
+    (AI is automatic, no tick-box).
     `summariser` is injectable for tests; defaults to the Groq adapter.
     """
     if device is None:
@@ -65,8 +66,8 @@ def ask_manual(device, question, groq_key="", groq_model="",
     if not rules.evidence_is_sufficient(sources):
         return Answer(status="not_found", device=device, question=question,
                       note=rules.NOT_FOUND_MESSAGE)
-    if not groq_key or not consent_to_send:
-        note = rules.ai_off_note("manual", key_set=bool(groq_key))
+    if not groq_key:
+        note = rules.ai_off_note("manual")
         return Answer(status="evidence_only", device=device, question=question,
                       sources=sources, note=note)
     summarise = summariser or groq_adapter.summarise_evidence

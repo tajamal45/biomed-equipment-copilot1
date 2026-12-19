@@ -4,8 +4,8 @@
     the chosen files -> answer with citations (or plain "not found")
 
 Same safety idea as Ask Manual: no evidence = no invented answer, Groq is
-never called without evidence + consent, and the server key is optional
-(retrieval-only mode shows the exact excerpts).
+never called without evidence. AI is automatic when the admin server key
+is set; without it, retrieval-only mode shows the exact excerpts.
 """
 from domain import rules
 from domain.models import ChatAnswer
@@ -48,13 +48,14 @@ def _retrieval_query(prompt, history):
 
 
 def chat_with_files(prompt, selected_file_ids, history=None, groq_key="",
-                    groq_model="", consent_to_send=False, answerer=None,
+                    groq_model="", answerer=None,
                     db_path=None):
     """Returns domain ChatAnswer.
 
     Gates: no chosen files -> no_files; weak/no evidence -> not_found
-    (Groq never called); evidence + no key/consent -> evidence_only;
-    evidence + key + consent -> Groq answers from excerpts only.
+    (Groq never called); evidence + no server key -> evidence_only;
+    evidence + server key -> Groq answers from excerpts only (AI is
+    automatic, no tick-box).
     `answerer` is injectable for tests; defaults to the Groq adapter.
     """
     prompt = (prompt or "").strip()
@@ -72,8 +73,8 @@ def chat_with_files(prompt, selected_file_ids, history=None, groq_key="",
     if not rules.evidence_is_sufficient(sources):
         return ChatAnswer(status="not_found", question=prompt,
                           note=rules.FILE_NOT_FOUND_MESSAGE)
-    if not groq_key or not consent_to_send:
-        note = rules.ai_off_note("files", key_set=bool(groq_key))
+    if not groq_key:
+        note = rules.ai_off_note("files")
         return ChatAnswer(status="evidence_only", question=prompt,
                           sources=sources, note=note)
     answer = answerer or groq_adapter.answer_from_files

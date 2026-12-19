@@ -49,7 +49,7 @@ The app works on **both phone and computer** with the same link:
   Start from **🏠 Start → 🔎 Ask Manual**. The menu is at the top-left (☰) if you need it.
 - **On a computer:** sidebar menu on the left, wider layout, buttons in two columns.
 - Ask Manual is always 3 steps: **1** choose the exact device,
-  **2** say what you need to find (tick the big ✅ box for an AI answer),
+  **2** say what you need to find (AI answers automatically),
   **3** check the cited source page, then capture it into a ticket.
 
 ## Login (read this first)
@@ -70,21 +70,22 @@ Users do **not** paste a key and do **not** pick a model. The app uses:
   app, never saved in the database, and must never be put in GitHub or chat.
   Rotate it in the Groq console if it is ever exposed.
 
-To get an AI answer, just tick the big **✅ Allow Groq AI answer** box above
-the chat / Ask button, then ask. The status line shows
-`Model: qwen/qwen3.8-27b · Groq key: Set ✅ · AI consent: ON ✅`.
+AI answers are **automatic — no tick-box**. Just ask. A small status line
+above the chat / Ask button shows `🤖 AI: ON · qwen/qwen3.8-27b`, with a
+caption that matching file/manual text is sent to Groq (do not upload
+confidential or patient files).
 
 > ⚠️ **Usage counts against the admin's Groq account** for everyone who
 > uses the app, and `qwen/qwen3.8-27b` may have free-tier limits or cost —
 > check your Groq console. The login protects the app; do not share the
 > password widely.
 
-If the status says **Groq key: Not set ❌**, the app shows a red fix box
-with the exact steps. In short: Streamlit Cloud → your app
-(`biomed-equipment-copilot1`) → **⋮ / Settings → Secrets** → paste the two
-lines from Deploy below → **Save → Reboot app**. The status must then say
-**Groq key: Set ✅**; tap **🧪 Test Groq connection** to verify (tiny test
-message, no file text). Common mistakes: wrong name (must be exactly
+If the status says **🤖 AI: OFF**, the admin has not added the key yet.
+In short: Streamlit Cloud → your app (`biomed-equipment-copilot1`) →
+**⋮ / Settings → Secrets** → paste the two lines from Deploy below →
+**Save → Reboot app**. The status must then say **🤖 AI: ON**; full setup
+steps and the **🧪 Test Groq connection** button (tiny test message, no
+file text) are in **⚙️ Settings**. Common mistakes: wrong name (must be exactly
 `GROQ_API_KEY`), missing quotes, spaces inside the key, saved in a
 different app, or no reboot after saving. Until the key is set, Ask Manual
 and Chat with Files still work in exact-text (retrieval-only) mode.
@@ -101,10 +102,8 @@ You should get the demo answer citing page 12. (Acme/VitaMonitor are fictional.)
    (many at once, 25 MB each) and tap **Upload and read files**.
 2. **Step 2:** tick which files to chat with (all are ticked by default).
    Only ticked files are searched. Delete a file with 🗑️.
-3. **Step 3:** for an AI answer, tick the big
-   **✅ Allow Groq AI answer** box just above the chat box (check the status
-   line says key Set ✅ and consent ON ✅), then type a prompt in the chat
-   box, or tap an example
+3. **Step 3:** type a prompt in the chat box (AI answers automatically;
+   the small status line should say `🤖 AI: ON`), or tap an example
    ("Summarize this file", "What are the key points?",
    "Find fault codes mentioned"). Follow-up prompts work. Every answer
    shows its source excerpts with citations like `[manual.pdf, p. 2]`.

@@ -67,7 +67,7 @@ class WorkflowTest(unittest.TestCase):
         called = []
         ans = use_cases.ask_manual(
             X100, "What is the helicopter landing pad weight limit?",
-            groq_key="fake", consent_to_send=True,
+            groq_key="fake",
             summariser=lambda *a: called.append(a) or "invented",
             db_path=self.db)
         self.assertEqual(ans.status, "not_found")
@@ -75,7 +75,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(ans.ai_text, "")
         self.assertEqual(called, [])  # Groq never called without evidence
 
-    def test_groq_only_summarises_evidence_with_consent(self):
+    def test_groq_auto_on_with_server_key_no_tick_box(self):
         seen = {}
 
         def fake_summariser(key, model, device, question, evidence):
@@ -83,15 +83,14 @@ class WorkflowTest(unittest.TestCase):
             seen["evidence"] = evidence
             return "Sensor cable not detected [DEMO, p. 12]."
 
-        # No consent -> evidence only, summariser not called.
-        ans = use_cases.ask_manual(X100, "fault code E42", groq_key="fake",
-                                   consent_to_send=False,
+        # No server key -> evidence only, summariser not called.
+        ans = use_cases.ask_manual(X100, "fault code E42", groq_key="",
                                    summariser=fake_summariser, db_path=self.db)
         self.assertEqual(ans.status, "evidence_only")
         self.assertNotIn("evidence", seen)
-        # Consent -> answered, and Groq saw only cited X100 excerpts.
+        # Server key set -> AI automatic (no tick-box), Groq saw only
+        # cited X100 excerpts.
         ans = use_cases.ask_manual(X100, "fault code E42", groq_key="fake",
-                                   consent_to_send=True,
                                    summariser=fake_summariser, db_path=self.db)
         self.assertEqual(ans.status, "answered")
         self.assertEqual(seen["model"], "qwen/qwen3.8-27b")  # fixed model
@@ -161,7 +160,7 @@ class WorkflowTest(unittest.TestCase):
 
     def test_missing_server_key_retrieval_only_admin_message(self):
         ans = use_cases.ask_manual(X100, "fault code E42", groq_key="",
-                                   consent_to_send=True, db_path=self.db)
+                                   db_path=self.db)
         self.assertEqual(ans.status, "evidence_only")
         self.assertIn("Groq key is not set. App admin: add GROQ_API_KEY "
                       "in Streamlit Secrets, then reboot.", ans.note)
@@ -175,7 +174,9 @@ class WorkflowTest(unittest.TestCase):
             ui_text += pathlib.Path(path).read_text()
         for banned in ("Load models from my key", "Paste your free Groq key",
                        "Pick a Groq model", "Groq API key",
-                       "Remove my key", "groq_panel"):
+                       "Remove my key", "groq_panel",
+                       "Allow Groq AI answer", "groq_ai_controls",
+                       "groq_fix_box"):
             self.assertNotIn(banned, ui_text)
 
     def test_qwen_reasoning_stripped_from_answer(self):
